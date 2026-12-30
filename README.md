@@ -1,3 +1,5 @@
+한국어 | [English](README.en.md)
+
 # Taskbar SysMon
 
 Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.
@@ -12,7 +14,8 @@ Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스�
 - **좁은 슬롯 자동 접기 + 회전** — 후순위 항목을 하나의 회전 셀로 합쳐 일정 간격마다 순환, 최소 고정 열 유지
 - **다이내믹 색상** — 온도·사용률·전력 수준에 따라 색상 변화
 - **다중 GPU** — 표시할 GPU 선택 (`gpuIndex`)
-- **트레이 아이콘** — 설정 창, About 창, 위젯 다시 시작, 종료
+- **트레이 아이콘** — 설정 창, 소개 창, 위젯 다시 시작, 종료
+- **언어** — 한국어 / English (설정 창, 소개 창, 트레이 메뉴)
 - **센서**
   - CPU 온도·패키지 전력·팬 RPM: 관리자 센서 서비스 + PawnIO (Core Temp 불필요)
   - CPU 사용률·클럭: Windows 성능 카운터
@@ -34,11 +37,11 @@ Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스�
 
 ![오른쪽 배치 - 공간 확보](docs/screenshots/native-v2-right-shifted.png)
 
-설정 창과 About 창:
+설정 창과 소개 창:
 
 ![설정 창](docs/screenshots/native-v2-settings.png)
 
-![About 창](docs/screenshots/native-v2-about.png)
+![소개 창](docs/screenshots/native-v2-about.png)
 
 ## 설치
 
@@ -61,10 +64,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1
 
 ## 사용
 
-- **트레이 아이콘 우클릭**: `설정...`, `About...`, `위젯 다시 시작`, `종료`
+- **트레이 아이콘 우클릭**: `설정...`, `소개...`, `위젯 다시 시작`, `종료`
 - **트레이 아이콘 왼쪽 더블클릭**: 설정 창
 - **설정 항목**: 배치, 줄 수, 표시 항목, 우선순위, 최소 고정 열, 회전 간격, GPU 인덱스,
-  Windows 시작 시 자동 실행, 오른쪽 배치 시 시작·앱 목록 왼쪽 이동
+  언어 (한국어 / English), Windows 시작 시 자동 실행, 오른쪽 배치 시 시작·앱 목록 왼쪽 이동
 - 설정은 `HKCU\Software\TaskbarSysMon`에 저장되며 1초 내 반영됩니다.
   명령줄로 변경하려면 `native\set-settings.ps1`을 사용합니다.
 

@@ -43,6 +43,7 @@ const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
 
 const UINT WM_APP_TRAY = WM_APP + 10;
 const UINT WM_APP_SUPERVISOR_STOPPED = WM_APP + 11;
+const UINT WM_APP_RELANG_SETTINGS = WM_APP + 12;
 const UINT IDM_SETTINGS = 41001;
 const UINT IDM_ABOUT = 41002;
 const UINT IDM_RESTART = 41003;
@@ -67,6 +68,7 @@ const int IDC_SET_OK = 2016;
 const int IDC_SET_CANCEL = 2017;
 const int IDC_SET_STATUS = 2018;
 const int IDC_SET_SHIFTLEFT = 2022;
+const int IDC_SET_LANGUAGE = 2023;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
 
@@ -86,6 +88,29 @@ HFONT g_uiBoldFont = nullptr;
 HFONT g_uiTitleFont = nullptr;
 HICON g_hAboutIcon = nullptr;
 bool g_trayExitRequested = false;
+bool g_english = false;
+std::wstring g_pendingStatus;
+
+void OpenSettingsWindow();
+void OpenAboutWindow();
+void RefreshTrayIconTip();
+
+inline const wchar_t* T(const wchar_t* ko, const wchar_t* en) { return g_english ? en : ko; }
+
+void LoadLanguage() {
+    HKEY key = nullptr;
+    std::wstring lang = L"ko";
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\TaskbarSysMon", 0, KEY_READ, &key) == ERROR_SUCCESS) {
+        wchar_t buf[32] = {};
+        DWORD cb = sizeof(buf), type = 0;
+        if (RegQueryValueExW(key, L"language", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &cb) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            lang = buf;
+        }
+        RegCloseKey(key);
+    }
+    g_english = (lang == L"en" || lang == L"EN" || lang == L"English");
+}
 
 std::wstring LogFilePath() {
     wchar_t dir[MAX_PATH] = {};
@@ -298,6 +323,7 @@ struct UiConfig {
     int minVisible = 2;
     int rotateSeconds = 2;
     bool shiftTaskbarLeft = true;
+    std::wstring language = L"ko";
 };
 
 DWORD RegGetInt(HKEY key, const wchar_t* name, DWORD def) {
@@ -335,8 +361,16 @@ bool RegSetInt(HKEY key, const wchar_t* name, DWORD value) {
 
 const int kMetricCount = 5;
 const wchar_t* kMetricKeys[kMetricCount] = {L"temp", L"load", L"clock", L"power", L"fan"};
-const wchar_t* kMetricLabels[kMetricCount] = {
-    L"온도 (°C)", L"사용률 (%)", L"클럭 (GHz)", L"전력 (W)", L"팬 (RPM/%)"};
+const wchar_t* MetricLabel(int idx) {
+    switch (idx) {
+        case 0: return T(L"온도 (°C)", L"Temp (°C)");
+        case 1: return T(L"사용률 (%)", L"Usage (%)");
+        case 2: return T(L"클럭 (GHz)", L"Clock (GHz)");
+        case 3: return T(L"전력 (W)", L"Power (W)");
+        case 4: return T(L"팬 (RPM/%)", L"Fan (RPM/%)");
+    }
+    return L"";
+}
 
 void LoadUiConfig(UiConfig& c) {
     c = UiConfig{};
@@ -357,11 +391,13 @@ void LoadUiConfig(UiConfig& c) {
         DWORD rs = RegGetInt(key, L"rotateSeconds", 2);
         c.rotateSeconds = (rs < 1 || rs > 10) ? 2 : static_cast<int>(rs);
         c.shiftTaskbarLeft = RegGetInt(key, L"shiftTaskbarLeft", 1) != 0;
+        c.language = RegGetStr(key, L"language", L"ko");
         RegCloseKey(key);
     }
     if (c.placement != L"left" && c.placement != L"right") c.placement = L"left";
     if (!(c.show[0] || c.show[1] || c.show[2] || c.show[3] || c.show[4])) c.show[0] = true;
     if (c.itemOrder.empty()) c.itemOrder = L"temp,load,clock,power,fan";
+    if (c.language != L"en" && c.language != L"EN") c.language = L"ko"; else c.language = L"en";
 }
 
 bool SaveUiConfig(const UiConfig& c) {
@@ -382,6 +418,7 @@ bool SaveUiConfig(const UiConfig& c) {
     ok &= RegSetInt(key, L"minVisible", static_cast<DWORD>(c.minVisible));
     ok &= RegSetInt(key, L"rotateSeconds", static_cast<DWORD>(c.rotateSeconds));
     ok &= RegSetInt(key, L"shiftTaskbarLeft", c.shiftTaskbarLeft ? 1u : 0u);
+    ok &= RegSetStr(key, L"language", c.language == L"en" ? L"en" : L"ko");
     RegCloseKey(key);
     return ok;
 }
@@ -512,7 +549,7 @@ void FillOrderList(HWND dlg, const std::vector<int>& order) {
     if (!lb) return;
     SendMessageW(lb, LB_RESETCONTENT, 0, 0);
     for (int idx : order) {
-        int pos = static_cast<int>(SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kMetricLabels[idx])));
+        int pos = static_cast<int>(SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(MetricLabel(idx))));
         if (pos >= 0) SendMessageW(lb, LB_SETITEMDATA, static_cast<WPARAM>(pos), static_cast<LPARAM>(idx));
     }
 }
@@ -562,12 +599,14 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     int li = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_LINES, CB_GETCURSEL, 0, 0));
     c.lines = (li == 1) ? 1 : 2;
     if (!ReadCheckboxes(dlg, c.show)) {
-        MessageBoxW(dlg, L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
+        MessageBoxW(dlg, T(L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Select at least one visible item."),
+                    L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
         return false;
     }
     std::vector<int> order = GetOrderList(dlg);
     if (order.empty()) {
-        MessageBoxW(dlg, L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
+        MessageBoxW(dlg, T(L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Select at least one visible item."),
+                    L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
         return false;
     }
     c.itemOrder = OrderToString(order);
@@ -578,6 +617,8 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     int gi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_GPU, CB_GETCURSEL, 0, 0));
     c.gpuIndex = (gi < 0) ? 0 : gi;
     c.shiftTaskbarLeft = IsDlgButtonChecked(dlg, IDC_SET_SHIFTLEFT) == BST_CHECKED;
+    int langi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_LANGUAGE, CB_GETCURSEL, 0, 0));
+    c.language = (langi == 1) ? L"en" : L"ko";
     return true;
 }
 
@@ -587,10 +628,27 @@ void SettingsApply(HWND dlg, bool closeAfter) {
     bool ok = SaveUiConfig(c);
     bool autorun = IsDlgButtonChecked(dlg, IDC_SET_AUTORUN) == BST_CHECKED;
     ok = SetAutorunPref(autorun) && ok;
-    SetDlgItemTextW(dlg, IDC_SET_STATUS, ok ? L"설정이 저장되었습니다." : L"설정 저장에 실패했습니다.");
-    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d gpu=%d autorun=%d shiftLeft=%d",
+    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d gpu=%d autorun=%d shiftLeft=%d language=%ls",
                 c.placement.c_str(), c.lines, c.itemOrder.c_str(), c.minVisible, c.rotateSeconds, c.gpuIndex,
-                autorun ? 1 : 0, c.shiftTaskbarLeft ? 1 : 0);
+                autorun ? 1 : 0, c.shiftTaskbarLeft ? 1 : 0, c.language.c_str());
+    bool oldEnglish = g_english;
+    bool newEnglish = (c.language == L"en");
+    if (ok && newEnglish != oldEnglish) {
+        g_english = newEnglish;
+        RefreshTrayIconTip();
+        bool aboutOpen = g_hAboutWnd && IsWindow(g_hAboutWnd);
+        if (aboutOpen) DestroyWindow(g_hAboutWnd);
+        if (aboutOpen) OpenAboutWindow();
+        if (!closeAfter) {
+            g_pendingStatus = T(L"설정이 저장되었습니다.", L"Settings saved.");
+            PostMessageW(dlg, WM_APP_RELANG_SETTINGS, 0, 0);
+            return;
+        }
+    } else {
+        SetDlgItemTextW(dlg, IDC_SET_STATUS,
+                        ok ? T(L"설정이 저장되었습니다.", L"Settings saved.")
+                           : T(L"설정 저장에 실패했습니다.", L"Failed to save settings."));
+    }
     if (ok && closeAfter) DestroyWindow(dlg);
 }
 
@@ -612,77 +670,96 @@ void MoveOrderSelection(HWND dlg, int delta) {
 LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
+            LoadLanguage();
             HFONT f = g_uiFont ? g_uiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-            HFONT fb = g_uiBoldFont ? g_uiBoldFont : f;
             // Group 1: taskbar placement / lines
-            MakeCtrl(hwnd, 0, L"BUTTON", L"작업표시줄", BS_GROUPBOX, 12, 8, 436, 62, 0, f);
-            MakeCtrl(hwnd, 0, L"STATIC", L"배치:", SS_LEFT, 28, 34, 42, 18, 0, f);
-            HWND place = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 72, 29, 140, 200,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"작업표시줄", L"Taskbar"), BS_GROUPBOX, 12, 8, 436, 62, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"배치:", L"Placement:"), SS_LEFT, 28, 34, 62, 18, 0, f);
+            HWND place = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 92, 29, 200, 200,
                                   IDC_SET_PLACEMENT, f);
-            SendMessageW(place, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"왼쪽 (날씨·위젯 옆)"));
-            SendMessageW(place, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"오른쪽 (앱 아이콘·트레이 사이)"));
-            MakeCtrl(hwnd, 0, L"STATIC", L"줄 수:", SS_LEFT, 232, 34, 42, 18, 0, f);
-            HWND lines = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 278, 29, 90, 200,
+            SendMessageW(place, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(T(L"왼쪽 (날씨·위젯 옆)",
+                                                                           L"Left (next to weather/widgets)")));
+            SendMessageW(place, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(T(L"오른쪽 (앱 아이콘·트레이 사이)",
+                                                                           L"Right (between apps and tray)")));
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"줄 수:", L"Lines:"), SS_LEFT, 302, 34, 36, 18, 0, f);
+            HWND lines = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 342, 29, 84, 200,
                                   IDC_SET_LINES, f);
-            SendMessageW(lines, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"2줄"));
-            SendMessageW(lines, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"1줄"));
+            SendMessageW(lines, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(T(L"2줄", L"2 lines")));
+            SendMessageW(lines, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(T(L"1줄", L"1 line")));
 
             // Group 2: items + priority order
-            MakeCtrl(hwnd, 0, L"BUTTON", L"표시 항목", BS_GROUPBOX, 12, 78, 436, 214, 0, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[0], BS_AUTOCHECKBOX | WS_TABSTOP, 28, 100, 86, 20, IDC_SET_TEMP, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[1], BS_AUTOCHECKBOX | WS_TABSTOP, 120, 100, 96, 20, IDC_SET_LOAD, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[2], BS_AUTOCHECKBOX | WS_TABSTOP, 222, 100, 92, 20, IDC_SET_CLOCK, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[3], BS_AUTOCHECKBOX | WS_TABSTOP, 320, 100, 86, 20, IDC_SET_POWER, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[4], BS_AUTOCHECKBOX | WS_TABSTOP, 28, 124, 110, 20, IDC_SET_FAN, f);
-            MakeCtrl(hwnd, 0, L"STATIC", L"우선순위 (왼쪽 → 오른쪽)", SS_LEFT, 28, 150, 240, 18, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"표시 항목", L"Visible items"), BS_GROUPBOX, 12, 78, 436, 214, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(0), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 100, 86, 20, IDC_SET_TEMP, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(1), BS_AUTOCHECKBOX | WS_TABSTOP, 120, 100, 96, 20, IDC_SET_LOAD, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(2), BS_AUTOCHECKBOX | WS_TABSTOP, 222, 100, 92, 20, IDC_SET_CLOCK, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(3), BS_AUTOCHECKBOX | WS_TABSTOP, 320, 100, 86, 20, IDC_SET_POWER, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(4), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 124, 110, 20, IDC_SET_FAN, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"우선순위 (왼쪽 → 오른쪽)", L"Priority (left → right)"), SS_LEFT, 28, 150,
+                     240, 18, 0, f);
             HWND lb = MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"LISTBOX", L"",
                                LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP | LBS_NOINTEGRALHEIGHT, 28, 170, 240, 96,
                                IDC_SET_ORDER, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"▲ 위로", BS_PUSHBUTTON | WS_TABSTOP, 284, 170, 64, 26, IDC_SET_UP, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"▼ 아래로", BS_PUSHBUTTON | WS_TABSTOP, 284, 202, 64, 26, IDC_SET_DOWN, f);
-            MakeCtrl(hwnd, 0, L"STATIC", L"항목을 켜면\r\n목록에 추가,\r\n위/아래로\r\n순서 변경", SS_LEFT,
-                     356, 170, 84, 82, 0, f);
-            MakeCtrl(hwnd, 0, L"STATIC", L"목록 순서가 작업표시줄의 왼쪽 → 오른쪽 우선순위입니다.", SS_LEFT, 28, 274, 410,
-                     18, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"▲ 위로", L"▲ Up"), BS_PUSHBUTTON | WS_TABSTOP, 284, 170, 64, 26,
+                     IDC_SET_UP, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"▼ 아래로", L"▼ Down"), BS_PUSHBUTTON | WS_TABSTOP, 284, 202, 64, 26,
+                     IDC_SET_DOWN, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"항목을 켜면\r\n목록에 추가,\r\n위/아래로\r\n순서 변경",
+                                           L"Check to add\r\nto the list;\r\nuse Up/Down\r\nto reorder"),
+                     SS_LEFT, 356, 170, 84, 82, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC",
+                     T(L"목록 순서가 작업표시줄의 왼쪽 → 오른쪽 우선순위입니다.",
+                       L"List order is the left → right priority in the taskbar."),
+                     SS_LEFT, 28, 274, 410, 18, 0, f);
 
             // Group 3: narrow slot / GPU
-            MakeCtrl(hwnd, 0, L"BUTTON", L"좁은 슬롯 · GPU", BS_GROUPBOX, 12, 304, 436, 104, 0, f);
-            MakeCtrl(hwnd, 0, L"STATIC", L"최소 고정 열:", SS_LEFT, 28, 330, 76, 18, 0, f);
-            HWND mv = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 108, 325, 56, 200,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"좁은 슬롯 · GPU", L"Narrow slot · GPU"), BS_GROUPBOX, 12, 304, 436, 104, 0,
+                     f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"최소 고정 열:", L"Min fixed columns:"), SS_LEFT, 28, 330, 100, 18, 0, f);
+            HWND mv = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 132, 325, 56, 200,
                                IDC_SET_MINVIS, f);
             for (int i = 1; i <= 5; ++i) {
                 wchar_t b[8];
                 swprintf_s(b, L"%d", i);
                 SendMessageW(mv, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
             }
-            MakeCtrl(hwnd, 0, L"STATIC", L"회전 간격:", SS_LEFT, 190, 330, 70, 18, 0, f);
-            HWND rs = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 264, 325, 74, 200,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"회전 간격:", L"Rotate interval:"), SS_LEFT, 198, 330, 82, 18, 0, f);
+            HWND rs = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 282, 325, 74, 200,
                                IDC_SET_ROTATE, f);
             for (int i = 1; i <= 10; ++i) {
                 wchar_t b[16];
-                swprintf_s(b, L"%d초", i);
+                swprintf_s(b, T(L"%d초", L"%d s"), i);
                 SendMessageW(rs, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
             }
-            MakeCtrl(hwnd, 0, L"STATIC", L"GPU 인덱스:", SS_LEFT, 28, 368, 76, 18, 0, f);
-            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 108, 363, 56, 240,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"GPU 인덱스:", L"GPU index:"), SS_LEFT, 28, 368, 100, 18, 0, f);
+            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 132, 363, 56, 240,
                                 IDC_SET_GPU, f);
             for (int i = 0; i <= 15; ++i) {
                 wchar_t b[8];
                 swprintf_s(b, L"%d", i);
                 SendMessageW(gpu, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
             }
-            MakeCtrl(hwnd, 0, L"STATIC", L"0 = 첫 번째 GPU (다중 GPU일 때 선택)", SS_LEFT, 176, 368, 260, 18, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"0 = 첫 번째 GPU (다중 GPU일 때 선택)", L"0 = first GPU (for multi-GPU setups)"),
+                     SS_LEFT, 198, 368, 240, 18, 0, f);
 
             // Autostart + right-placement taskbar shift + status + buttons
-            MakeCtrl(hwnd, 0, L"BUTTON", L"Windows 시작 시 자동 실행", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20,
-                     IDC_SET_AUTORUN, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)",
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"Windows 시작 시 자동 실행", L"Run at Windows startup"),
+                     BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20, IDC_SET_AUTORUN, f);
+            MakeCtrl(hwnd, 0, L"BUTTON",
+                     T(L"오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)",
+                       L"Right placement: move Start/apps left to make room"),
                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 446, 430, 20, IDC_SET_SHIFTLEFT, f);
             MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 422, 208, 18, IDC_SET_STATUS, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"확인", BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 474, 64, 28, IDC_SET_OK, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"적용", BS_PUSHBUTTON | WS_TABSTOP, 312, 474, 64, 28, IDC_SET_APPLY, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"취소", BS_PUSHBUTTON | WS_TABSTOP, 384, 474, 64, 28, IDC_SET_CANCEL, f);
-            (void)fb;
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 16, 478, 64, 18, 0, f);
+            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 84, 473, 120, 200,
+                                 IDC_SET_LANGUAGE, f);
+            SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"한국어"));
+            SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English"));
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"확인", L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 474, 64, 28,
+                     IDC_SET_OK, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"적용", L"Apply"), BS_PUSHBUTTON | WS_TABSTOP, 312, 474, 64, 28,
+                     IDC_SET_APPLY, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 384, 474, 64, 28,
+                     IDC_SET_CANCEL, f);
 
             UiConfig c;
             LoadUiConfig(c);
@@ -699,6 +776,11 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, c.gpuIndex, 0);
             CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(hwnd, IDC_SET_SHIFTLEFT, c.shiftTaskbarLeft ? BST_CHECKED : BST_UNCHECKED);
+            SendDlgItemMessageW(hwnd, IDC_SET_LANGUAGE, CB_SETCURSEL, c.language == L"en" ? 1 : 0, 0);
+            if (!g_pendingStatus.empty()) {
+                SetDlgItemTextW(hwnd, IDC_SET_STATUS, g_pendingStatus.c_str());
+                g_pendingStatus.clear();
+            }
             (void)lb;
             return 0;
         }
@@ -727,6 +809,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             SetBkMode(hdc, TRANSPARENT);
             return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
         }
+        case WM_APP_RELANG_SETTINGS:
+            DestroyWindow(hwnd);
+            OpenSettingsWindow();
+            return 0;
         case WM_CLOSE:
             DestroyWindow(hwnd);
             return 0;
@@ -752,8 +838,9 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", L"v0.1.0  ·  v2 네이티브", SS_LEFT, 88, 52, 320, 18, 0, f);
-            const wchar_t* body =
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.0  ·  v2 네이티브", L"v0.1.0  ·  v2 native"), SS_LEFT, 88, 52, 320,
+                     18, 0, f);
+            const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
                 L"v2는 자체 에이전트가 explorer.exe에 bootstrap DLL을 주입하고,\r\n"
                 L"위젯 DLL이 작업표시줄의 DWM 밴드에 캡슐을 표시합니다.\r\n"
@@ -764,10 +851,23 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
                 L"· PawnIO 드라이버 (GPL-2.0, 별도 설치)\r\n"
                 L"\r\n"
-                L"GitHub: https://github.com/newclear-ui/taskbar-sysmon";
-            MakeCtrl(hwnd, 0, L"STATIC", body, SS_LEFT, 24, 88, 392, 204, 0, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"GitHub 열기", BS_PUSHBUTTON | WS_TABSTOP, 24, 312, 96, 28, IDC_ABOUT_GITHUB, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"닫기", BS_DEFPUSHBUTTON | WS_TABSTOP, 352, 312, 64, 28, IDC_ABOUT_CLOSE, f);
+                L"GitHub: https://github.com/newclear-ui/taskbar-sysmon",
+                L"Lightweight monitor that shows CPU/GPU status in the taskbar.\r\n"
+                L"An agent injects a bootstrap DLL into explorer.exe, and the\r\n"
+                L"widget DLL draws the capsule in a taskbar DWM band.\r\n"
+                L"\r\n"
+                L"Components\r\n"
+                L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
+                L"· TaskbarSysMonSvc + PawnIO — CPU temp, power, fan RPM sensors\r\n"
+                L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
+                L"· PawnIO driver (GPL-2.0, installed separately)\r\n"
+                L"\r\n"
+                L"GitHub: https://github.com/newclear-ui/taskbar-sysmon");
+            MakeCtrl(hwnd, 0, L"STATIC", body, SS_LEFT, 20, 88, 400, 204, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"GitHub 열기", L"Open GitHub"), BS_PUSHBUTTON | WS_TABSTOP, 24, 312, 96, 28,
+                     IDC_ABOUT_GITHUB, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"닫기", L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, 352, 312, 64, 28,
+                     IDC_ABOUT_CLOSE, f);
             return 0;
         }
         case WM_COMMAND:
@@ -842,8 +942,10 @@ void OpenSettingsWindow() {
         BringToFront(g_hSettingsWnd);
         return;
     }
+    LoadLanguage();
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kSettingsWndClass, L"Taskbar SysMon 설정", 460, 514, g_hTrayWnd);
+    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 514,
+                               g_hTrayWnd);
     if (!h) {
         Log(L"settings window creation failed gle=%lu", GetLastError());
         return;
@@ -857,8 +959,9 @@ void OpenAboutWindow() {
         BringToFront(g_hAboutWnd);
         return;
     }
+    LoadLanguage();
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kAboutWndClass, L"About Taskbar SysMon", 440, 360, g_hTrayWnd);
+    HWND h = CreateFixedWindow(kAboutWndClass, T(L"Taskbar SysMon 소개", L"About Taskbar SysMon"), 440, 360, g_hTrayWnd);
     if (!h) {
         Log(L"about window creation failed gle=%lu", GetLastError());
         return;
@@ -896,7 +999,7 @@ bool AddTrayIcon() {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = WM_APP_TRAY;
     g_nid.hIcon = g_hTrayIcon;
-    wcscpy_s(g_nid.szTip, L"Taskbar SysMon — CPU/GPU 모니터");
+    wcscpy_s(g_nid.szTip, T(L"Taskbar SysMon — CPU/GPU 모니터", L"Taskbar SysMon — CPU/GPU monitor"));
     if (Shell_NotifyIconW(NIM_ADD, &g_nid)) {
         g_trayAdded = true;
         return true;
@@ -906,14 +1009,23 @@ bool AddTrayIcon() {
     return false;
 }
 
+void RefreshTrayIconTip() {
+    if (!g_trayAdded) return;
+    wcscpy_s(g_nid.szTip, T(L"Taskbar SysMon — CPU/GPU 모니터", L"Taskbar SysMon — CPU/GPU monitor"));
+    NOTIFYICONDATAW nid = g_nid;
+    nid.uFlags = NIF_TIP;
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 void ShowTrayMenu(HWND hwnd) {
+    LoadLanguage();
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"설정(&S)...");
-    AppendMenuW(menu, MF_STRING, IDM_ABOUT, L"About(&A)...");
+    AppendMenuW(menu, MF_STRING, IDM_SETTINGS, T(L"설정(&S)...", L"Settings(&S)..."));
+    AppendMenuW(menu, MF_STRING, IDM_ABOUT, T(L"소개(&A)...", L"About(&A)..."));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_RESTART, L"위젯 다시 시작(&R)");
-    AppendMenuW(menu, MF_STRING, IDM_EXIT, L"종료(&X)");
+    AppendMenuW(menu, MF_STRING, IDM_RESTART, T(L"위젯 다시 시작(&R)", L"Restart widget(&R)"));
+    AppendMenuW(menu, MF_STRING, IDM_EXIT, T(L"종료(&X)", L"Exit(&X)"));
     SetMenuDefaultItem(menu, IDM_SETTINGS, FALSE);
     POINT pt{};
     GetCursorPos(&pt);
@@ -1024,6 +1136,7 @@ int cmdRun() {
     ResetEvent(g_supStopEvent);
     g_trayExitRequested = false;
     InitUiDpiAndFonts();
+    LoadLanguage();
     Log(L"supervisor started (dir=%ls)", ExeDir().c_str());
 
     bool haveTray = CreateTrayWindow();
