@@ -234,7 +234,7 @@ void App::Tick() {
     engine_.Poll();
     UpdateTooltip();
 
-    TaskbarAnchor anchor = QueryTaskbar();
+    TaskbarAnchor anchor = QueryTaskbar(config_.placement == 0);
     lastAnchor_ = anchor;
     if (!anchor.valid || IsFullscreenAppOnTaskbarMonitor(anchor)) {
         HideOverlay();
@@ -252,7 +252,42 @@ void App::Tick() {
     int pw = 0, ph = 0;
     renderer_.Measure(rd, &pw, &ph);
     int x = 0, y = 0;
-    ComputeWidgetPosition(anchor, pw, ph, config_.placement, &x, &y);
+    bool placed = false;
+    if (config_.placement == 0) {
+        // Left placement = between the Windows widgets/weather area and the Start button.
+        int leftX = 0, rightLim = 0;
+        if (GetLeftSlot(anchor, &leftX, &rightLim)) {
+            const int avail = rightLim - leftX;
+            bool tooNarrow = false;
+            if (pw > avail) {
+                double fit = static_cast<double>(avail) / static_cast<double>(pw);
+                if (fit >= 0.70) {
+                    rd.scale = anchor.dpiScale * fit;
+                    renderer_.Measure(rd, &pw, &ph);
+                    if (pw > avail) {
+                        rd.scale *= (static_cast<double>(avail) / static_cast<double>(pw)) * 0.995;
+                        renderer_.Measure(rd, &pw, &ph);
+                    }
+                } else {
+                    tooNarrow = true;
+                }
+            }
+            if (!tooNarrow) {
+                x = leftX;
+                y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
+                if (y < anchor.taskbar.top) y = anchor.taskbar.top;
+                placed = true;
+            } else {
+                // Even scaled down it cannot fit between widgets and Start: fall back to right side.
+                ComputeWidgetPosition(anchor, pw, ph, 1, &x, &y);
+                placed = true;
+            }
+        }
+        // If there is no slot left of Start (e.g. left-aligned taskbar), use after-apps fallback.
+    }
+    if (!placed) {
+        ComputeWidgetPosition(anchor, pw, ph, config_.placement, &x, &y);
+    }
     bool ok = renderer_.Present(overlay_, rd, x, y);
     if (ok && !overlayShown_) {
         ShowWindow(overlay_, SW_SHOWNOACTIVATE);
@@ -516,19 +551,26 @@ LRESULT App::OverlayMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     EnableDpiAwareness();
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TaskbarSysMonSingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(mutex);
+        CoUninitialize();
         return 0;
     }
 
     int rc = 0;
     {
         App app(hInst);
-        if (!app.Init()) return 1;
+        if (!app.Init()) {
+            if (mutex) CloseHandle(mutex);
+            CoUninitialize();
+            return 1;
+        }
         rc = app.Run();
     }
     if (mutex) CloseHandle(mutex);
+    CoUninitialize();
     return rc;
 }

@@ -1,10 +1,79 @@
 #include "taskbar.h"
+#include <objbase.h>
+#include <oleauto.h>
+#include <UIAutomationClient.h>
 #include <algorithm>
 #include <cmath>
 
 namespace {
 
 using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+
+// Cached UI Automation lookup of the taskbar WidgetsButton (weather / widgets area).
+struct WidgetsProbe {
+    IUIAutomation* uia = nullptr;
+    bool uiaFailed = false;
+    HWND lastTaskbar = nullptr;
+    DWORD lastTick = 0;
+    bool lastFound = false;
+    RECT lastRect{};
+
+    bool Query(HWND hTb, RECT* out) {
+        const DWORD now = GetTickCount();
+        if (lastTaskbar == hTb && lastTick != 0 && (now - lastTick) < 2000) {
+            if (lastFound) *out = lastRect;
+            return lastFound;
+        }
+        if (!uia && !uiaFailed) {
+            HRESULT hr = CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                          IID_PPV_ARGS(&uia));
+            if (FAILED(hr) || !uia) {
+                uiaFailed = true;
+                uia = nullptr;
+            }
+        }
+        bool found = false;
+        RECT foundRect{};
+        if (uia) {
+            IUIAutomationElement* root = nullptr;
+            if (SUCCEEDED(uia->ElementFromHandle(hTb, &root)) && root) {
+                VARIANT v;
+                VariantInit(&v);
+                v.vt = VT_BSTR;
+                v.bstrVal = SysAllocString(L"WidgetsButton");
+                IUIAutomationCondition* cond = nullptr;
+                if (v.bstrVal && SUCCEEDED(uia->CreatePropertyCondition(UIA_AutomationIdPropertyId, v, &cond)) && cond) {
+                    IUIAutomationElement* el = nullptr;
+                    if (SUCCEEDED(root->FindFirst(TreeScope_Descendants, cond, &el)) && el) {
+                        RECT rc{};
+                        if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rc)) &&
+                            rc.right > rc.left + 4 && rc.bottom > rc.top + 4) {
+                            RECT tb{};
+                            if (GetWindowRect(hTb, &tb) && rc.right > tb.left && rc.left < tb.right) {
+                                foundRect = rc;
+                                found = true;
+                            }
+                        }
+                        el->Release();
+                    }
+                    cond->Release();
+                }
+                VariantClear(&v);
+                root->Release();
+            }
+        }
+        lastTaskbar = hTb;
+        lastTick = now;
+        lastFound = found;
+        lastRect = foundRect;
+        if (found) *out = foundRect;
+        return found;
+    }
+
+    bool Unavailable() const { return uiaFailed && uia == nullptr; }
+};
+
+WidgetsProbe g_widgetsProbe;
 
 double QueryDpiScale(HWND hwnd) {
     static GetDpiForWindowFn fn = []() -> GetDpiForWindowFn {
@@ -26,7 +95,7 @@ bool GetClassNameStr(HWND hwnd, wchar_t* buf, int cap) {
 
 } // namespace
 
-TaskbarAnchor QueryTaskbar() {
+TaskbarAnchor QueryTaskbar(bool includeWidgets) {
     TaskbarAnchor a;
     HWND hTb = FindWindowW(L"Shell_TrayWnd", nullptr);
     if (!hTb || !IsWindowVisible(hTb)) return a;
@@ -74,7 +143,36 @@ TaskbarAnchor QueryTaskbar() {
             a.hasTray = true;
         }
     }
+    if (includeWidgets) {
+        RECT wr{};
+        if (g_widgetsProbe.Query(hTb, &wr)) {
+            a.widgets = wr;
+            a.hasWidgets = true;
+        } else if (g_widgetsProbe.Unavailable()) {
+            // UIA unavailable: conservatively reserve the leftmost widgets/weather strip.
+            a.widgets = RECT{a.taskbar.left, a.taskbar.top,
+                             a.taskbar.left + static_cast<LONG>(std::lround(170.0 * a.dpiScale)),
+                             a.taskbar.bottom};
+            a.hasWidgets = true;
+        }
+    }
     return a;
+}
+
+bool GetLeftSlot(const TaskbarAnchor& a, int* leftX, int* rightLimit) {
+    if (!a.valid || !a.hasStart) return false;
+    const int gap = std::max(4, static_cast<int>(std::lround(8.0 * a.dpiScale)));
+    const int edge = std::max(4, static_cast<int>(std::lround(6.0 * a.dpiScale)));
+    int safeLeft = a.taskbar.left + edge;
+    if (a.hasWidgets) {
+        const int afterWidgets = a.widgets.right + gap;
+        if (afterWidgets > safeLeft) safeLeft = afterWidgets;
+    }
+    const int rightLim = a.start.left - gap;
+    if (rightLim - safeLeft < static_cast<int>(std::lround(80.0 * a.dpiScale))) return false;
+    if (leftX) *leftX = safeLeft;
+    if (rightLimit) *rightLimit = rightLim;
+    return true;
 }
 
 bool IsFullscreenAppOnTaskbarMonitor(const TaskbarAnchor& anchor) {
@@ -118,21 +216,11 @@ void ComputeWidgetPosition(const TaskbarAnchor& a, int w, int h, int placement, 
         }
         if (a.hasTray && x < a.taskbar.left + edge) x = a.taskbar.left + edge;
     } else {
-        // Left placement = left of the Start button.
-        // If there is no room on the left (e.g. left-aligned taskbar), fall back to
-        // immediately after the app icon group so the widget stays on the left side.
-        int startLeft = -1;
-        if (a.hasStart) startLeft = a.start.left;
-        else if (a.hasApps) startLeft = a.apps.left;
-        if (startLeft >= 0) {
-            int leftOfStart = startLeft - gap - w;
-            if (leftOfStart >= a.taskbar.left + edge) {
-                x = leftOfStart;
-            } else if (a.hasApps) {
-                x = a.apps.right + gap;
-            } else {
-                x = a.taskbar.left + edge;
-            }
+        // Fallback when there is no usable slot left of Start (e.g. left-aligned taskbar
+        // where Start is at the far left): place immediately after the app icon group
+        // so the widget stays on the left half without covering the widgets/weather area.
+        if (a.hasApps) {
+            x = a.apps.right + gap;
         } else {
             x = a.taskbar.left + edge;
         }

@@ -5,10 +5,10 @@ CPU·GPU의 온도, 사용률, 클럭, 전력, 팬 속도를 하나의 캡슐로
 
 A lightweight native Win32 taskbar widget that unifies CPU/GPU temperature, load, clock, power and fan speed into a single capsule.
 
-- 디자인 목업 v0.5: [`docs/mockup/taskbar-sysmon-draft-v0.5.png`](docs/mockup/taskbar-sysmon-draft-v0.5.png) ([HTML](docs/mockup/taskbar-sysmon-draft-v0.5.html))
+- 디자인 목업 v0.6: [`docs/mockup/taskbar-sysmon-draft-v0.6.png`](docs/mockup/taskbar-sysmon-draft-v0.6.png) ([HTML](docs/mockup/taskbar-sysmon-draft-v0.6.html))
 - 설계 메모: [`docs/design-notes.md`](docs/design-notes.md)
 
-![mockup v0.5](docs/mockup/taskbar-sysmon-draft-v0.5.png)
+![mockup v0.6](docs/mockup/taskbar-sysmon-draft-v0.6.png)
 
 ## 실제 실행 화면 (v0.1.0 초기 빌드)
 
@@ -16,7 +16,7 @@ A lightweight native Win32 taskbar widget that unifies CPU/GPU temperature, load
 
 ![live 2line right](docs/screenshots/taskbar-2line-right.png)
 
-2줄 · 왼쪽 배치 (시작 버튼 바로 왼쪽):
+2줄 · 왼쪽 배치 (날씨·위젯 영역 오른쪽 ~ 시작 버튼 왼쪽, 겹침 방지):
 
 ![live 2line left](docs/screenshots/taskbar-2line-left.png)
 
@@ -27,8 +27,12 @@ A lightweight native Win32 taskbar widget that unifies CPU/GPU temperature, load
 ## 구현된 기능 (v0.1.0)
 
 - **작업표시줄 캡슐** — 레이어드 창(GDI+)으로 작업표시줄 위에 표시. 값이 바뀔 때만 다시 그림
-- **좌 / 우 선택 배치** — 왼쪽 = **시작 버튼 바로 왼쪽**, 오른쪽 = 시스템 트레이(시계) 왼쪽.
-  우클릭 메뉴 또는 캡슐을 좌우로 드래그해 전환 (설정 저장)
+- **좌 / 우 선택 배치** — 왼쪽 = **날씨·위젯 영역 오른쪽 ~ 시작 버튼 왼쪽**(겹침 방지),
+  오른쪽 = 시스템 트레이(시계) 왼쪽.
+  - 왼쪽 배치에서는 UI Automation으로 Windows `WidgetsButton`(날씨/위젯) 영역을 감지해 그 오른쪽에 배치
+  - 남은 공간이 캡슐보다 좁으면 최대 70%까지 자동 축소해 날씨 위젯·시작 버튼과 겹치지 않게 함
+    (이 PC 2560×1440 125%에서 2줄 5항목: 475px → 365×42px로 자동 축소)
+  - 우클릭 메뉴 또는 캡슐을 좌우로 드래그해 전환 (설정 저장)
 - **1줄 / 2줄** — 우클릭 메뉴에서 즉시 전환
 - **표시 항목 선택** — 온도 · 사용률 · 클럭 · 전력 · 팬 개별 on/off.
   끈 항목은 열이 사라지고 캡슐 폭이 자동으로 줄어듦 (최소 1개 유지)

@@ -26,4 +26,6 @@ target_link_libraries(TaskbarSysMon PRIVATE
     dxgi
     powrprof
     pdh
+    oleaut32
+    uiautomationcore
 )
