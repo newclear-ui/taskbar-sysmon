@@ -250,34 +250,41 @@ struct RenderData {
     int gpuCount = 0;
     int gpuSelected = 0;
     double scale = 1.0;
+    bool lightTaskbar = false;
     std::vector<int> cols; // display columns: 0..4 = metric, 5 = rotating lower-priority cell
     int rotateMetric = 0;
     int rotateWidth = 60;
 };
 
 const int kColW[5] = {46, 38, 56, 44, 60}; // temp, load, clock, power, fan (logical px, tightened)
-const int kPadL2 = 9, kPadR2 = 11, kLabelW = 44, kGap2 = 5;
-const int kPadL1 = 10, kPadR1 = 12;
-const int kHeight2 = 48;
-const int kHeight1 = 36;
+const int kPadL2 = 4, kPadR2 = 4, kLabelW = 44, kGap2 = 5;
+const int kPadL1 = 4, kPadR1 = 4;
+const int kHeight2 = 44;
+const int kHeight1 = 32;
 
 struct Rgb { BYTE r, g, b; };
-const Rgb kMint{0x46, 0xE3, 0xB7};
-const Rgb kAmber{0xFF, 0xCB, 0x61};
-const Rgb kOrange{0xFF, 0x9A, 0x62};
-const Rgb kRed{0xFF, 0x61, 0x88};
-const Rgb kIce{0xDC, 0xE7, 0xFF};
-const Rgb kDim{0x7C, 0x88, 0x9E};
-const Rgb kCpuLab{0x8F, 0xD3, 0xFF};
-const Rgb kGpuLab{0xC9, 0xB8, 0xFF};
+struct Palette {
+    Rgb mint, amber, orange, red, neutral, dim, label, cpuLab, gpuLab;
+    BYTE unitAlpha;
+};
+const Palette kPaletteDark{
+    {0x46, 0xE3, 0xB7}, {0xFF, 0xCB, 0x61}, {0xFF, 0x9A, 0x62}, {0xFF, 0x61, 0x88},
+    {0xF2, 0xF6, 0xFF}, {0x9A, 0xA6, 0xB8}, {0xF5, 0xF8, 0xFF},
+    {0x8F, 0xD3, 0xFF}, {0xC9, 0xB8, 0xFF}, 178
+};
+const Palette kPaletteLight{
+    {0x0B, 0x8F, 0x6F}, {0xA8, 0x62, 0x00}, {0xC2, 0x41, 0x0C}, {0xC8, 0x1E, 0x4F},
+    {0x1F, 0x29, 0x37}, {0x6B, 0x72, 0x80}, {0x14, 0x1A, 0x22},
+    {0x0B, 0x67, 0xB2}, {0x6D, 0x28, 0xD9}, 173
+};
 
-Rgb LevelRgb(Level l) {
+Rgb LevelRgb(Level l, const Palette& pal) {
     switch (l) {
-        case Level::Good: return kMint;
-        case Level::Warn: return kAmber;
-        case Level::High: return kOrange;
-        case Level::Critical: return kRed;
-        default: return kIce;
+        case Level::Good: return pal.mint;
+        case Level::Warn: return pal.amber;
+        case Level::High: return pal.orange;
+        case Level::Critical: return pal.red;
+        default: return pal.neutral;
     }
 }
 
@@ -644,14 +651,14 @@ private:
         for (int i = 0; i < 5; ++i) addCell(cellsCpu_[i]);
         sg += L'#';
         for (int i = 0; i < 5; ++i) addCell(cellsGpu_[i]);
-        wchar_t tail[160];
+        wchar_t tail[176];
         std::wstring colSig;
         for (int ci : lo.cols) { colSig += std::to_wstring(ci); colSig += L','; }
-        swprintf(tail, 160, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d",
+        swprintf(tail, 176, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d|%d",
                  d.cfg.lines, d.cfg.showTemp ? 1 : 0, d.cfg.showLoad ? 1 : 0, d.cfg.showClock ? 1 : 0,
                  d.cfg.showPower ? 1 : 0, d.cfg.showFan ? 1 : 0, d.gpuCount > 1 ? 1 : 0,
                  static_cast<int>(std::lround(s * 1000.0)), lo.pw, lo.ph, static_cast<int>(lo.cols.size()),
-                 d.gpuSelected, lo.rotMetric, d.rotateWidth);
+                 d.gpuSelected, lo.rotMetric, d.rotateWidth, d.lightTaskbar ? 1 : 0);
         sg += tail;
         sg += L'@';
         sg += colSig;
@@ -659,25 +666,25 @@ private:
     }
 
     void DrawValue2(Graphics& g, Font& numFont, Font& unitFont, const Cell& c, float colRight, float baseline,
-                    float unitGap, float unitAlpha) {
-        Rgb rgb = c.missing ? kDim : LevelRgb(c.level);
+                    float unitGap, const Palette& pal) {
+        Rgb rgb = c.missing ? pal.dim : LevelRgb(c.level, pal);
         float wNum = MeasureW(g, c.num, numFont);
         float wUnit = c.unit.empty() ? 0.0f : MeasureW(g, c.unit, unitFont);
         float total = wNum + (c.unit.empty() ? 0.0f : unitGap + wUnit);
         float x = colRight - total;
         DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), x, baseline);
         if (!c.unit.empty()) {
-            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, static_cast<BYTE>(unitAlpha)), x + wNum + unitGap, baseline);
+            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), x + wNum + unitGap, baseline);
         }
     }
 
     void DrawValueInline(Graphics& g, Font& numFont, Font& unitFont, const Cell& c, float x, float baseline,
-                         float unitGap, float unitAlpha) {
-        Rgb rgb = c.missing ? kDim : LevelRgb(c.level);
+                         float unitGap, const Palette& pal) {
+        Rgb rgb = c.missing ? pal.dim : LevelRgb(c.level, pal);
         DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), x, baseline);
         if (!c.unit.empty()) {
             float wNum = MeasureW(g, c.num, numFont);
-            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, static_cast<BYTE>(unitAlpha)), x + wNum + unitGap, baseline);
+            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), x + wNum + unitGap, baseline);
         }
     }
 
@@ -691,17 +698,12 @@ private:
         g.Clear(Color(0, 0, 0, 0));
 
         const float s = (d.scale > 0.25 ? static_cast<float>(d.scale) : 1.0f);
-        const float W = static_cast<float>(pw), H = static_cast<float>(ph);
+        const Palette& pal = d.lightTaskbar ? kPaletteLight : kPaletteDark;
 
-        GraphicsPath bgPath;
-        AddRoundRect(bgPath, 0.5f, 0.5f, W - 1.0f, H - 1.0f, (H - 1.0f) / 2.0f);
-        LinearGradientBrush bg(PointF(0, 0), PointF(0, H), Color(255, 0x11, 0x1A, 0x2C), Color(255, 0x08, 0x0D, 0x16));
-        g.FillPath(&bg, &bgPath);
-        Pen borderPen(Color(82, 121, 150, 232), std::max(1.0f, 1.0f * s));
-        g.DrawPath(&borderPen, &bgPath);
+        // No background pill or border: the metrics sit directly on the taskbar
+        // surface, with the same text color / theme as native taskbar items.
 
         FontFamily fam(L"Segoe UI");
-        const float unitAlpha = 158.0f;
 
         if (layout_.twoLine) {
             Font fTemp(&fam, 17.0f * s, FontStyleBold, UnitPixel);
@@ -719,24 +721,24 @@ private:
             for (int row = 0; row < 2; ++row) {
                 const bool isCpu = (row == 0);
                 const Cell* cells = isCpu ? cellsCpu_ : cellsGpu_;
-                float rowCenter = (row == 0 ? 13.5f : 34.5f) * s;
+                float rowCenter = (row == 0 ? 12.25f : 31.75f) * s;
                 float baseline = rowCenter + 5.85f * s;
 
                 float lx = kPadL2 * s;
                 float iconSize = 14.0f * s;
                 float iy = rowCenter - iconSize / 2.0f;
-                const Rgb& labRgb = isCpu ? kCpuLab : kGpuLab;
+                const Rgb& labRgb = isCpu ? pal.cpuLab : pal.gpuLab;
                 if (isCpu) DrawCpuIcon(g, lx, iy, iconSize, labRgb);
                 else DrawGpuIcon(g, lx - 0.5f * s, rowCenter - 6.75f * s, 15.5f * s, 13.5f * s, labRgb);
                 float labelX = lx + 15.5f * s + 2.5f * s;
-                DrawTextBaseline(g, isCpu ? labelCpu_ : labelGpu_, fLabel, Color(235, 238, 244, 255), labelX, baseline);
+                DrawTextBaseline(g, isCpu ? labelCpu_ : labelGpu_, fLabel, MakeColor(pal.label), labelX, baseline);
 
                 float cx = (kPadL2 + kLabelW + kGap2) * s;
                 for (size_t i = 0; i < layout_.cols.size(); ++i) {
                     int ci = layout_.cols[i];
                     int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
                     float cw = layout_.colW[i] * s;
-                    DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, unitAlpha);
+                    DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, pal);
                     cx += cw + kGap2 * s;
                 }
             }
@@ -750,28 +752,28 @@ private:
             Font fLabel(&fam, 9.0f * s, FontStyleBold, UnitPixel);
             Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
             const float unitGap = 1.4f * s;
-            const float centerY = 18.0f * s;
+            const float centerY = 16.0f * s;
             const float baseline = centerY + 5.6f * s;
 
             auto drawGroup = [&](bool isCpu, const std::vector<Layout::Seg>& segs) {
                 const Cell* cells = isCpu ? cellsCpu_ : cellsGpu_;
-                const Rgb& labRgb = isCpu ? kCpuLab : kGpuLab;
+                const Rgb& labRgb = isCpu ? pal.cpuLab : pal.gpuLab;
                 float iconSize = 13.0f * s;
                 float iy = centerY - iconSize / 2.0f;
                 if (!segs.empty()) {
                     if (isCpu) DrawCpuIcon(g, segs[0].x, iy, iconSize, labRgb);
                     else DrawGpuIcon(g, segs[0].x - 0.5f * s, centerY - 6.5f * s, 15.0f * s, 13.0f * s, labRgb);
                     float labelX = segs[0].x + 13.0f * s + 3.0f * s;
-                    DrawTextBaseline(g, isCpu ? labelCpu_ : labelGpu_, fLabel, Color(235, 238, 244, 255), labelX, baseline);
+                    DrawTextBaseline(g, isCpu ? labelCpu_ : labelGpu_, fLabel, MakeColor(pal.label), labelX, baseline);
                 }
                 for (size_t i = 0; i < layout_.cols.size() && i + 1 < segs.size(); ++i) {
                     int ci = layout_.cols[i];
                     int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
-                    DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, unitAlpha);
+                    DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, pal);
                 }
             };
             drawGroup(true, layout_.g1);
-            Pen sepPen(Color(120, 160, 180, 230), std::max(1.0f, 1.0f * s));
+            Pen sepPen(MakeColor(pal.dim, 140), std::max(1.0f, 1.0f * s));
             g.DrawLine(&sepPen, layout_.sepX + 0.5f * s, centerY - 8.5f * s, layout_.sepX + 0.5f * s, centerY + 8.5f * s);
             drawGroup(false, layout_.g2);
         }
@@ -1221,23 +1223,27 @@ struct TaskbarAnchor {
     bool hasTray = false;
     bool hasStart = false;
     bool hasWidgets = false;
+    bool hasAppIcons = false;
+    LONG appIconsRight = 0; // actual rightmost taskbar app button (UIA), covers XAML icon group
     double dpiScale = 1.0;
 };
 
-struct WidgetsProbe {
+// Single UIA traversal (cached 2s): WidgetsButton rect + rightmost taskbar app button.
+// ReBarWindow32 is a legacy child whose width no longer matches the XAML app icon
+// group on crowded Windows 11 taskbars, so the real rightmost button is measured.
+struct TaskbarUiaProbe {
     IUIAutomation* uia = nullptr;
     bool uiaFailed = false;
     HWND lastTaskbar = nullptr;
     DWORD lastTick = 0;
-    bool lastFound = false;
-    RECT lastRect{};
+    bool widgetsFound = false;
+    RECT widgetsRect{};
+    bool appRightFound = false;
+    LONG appRight = 0;
 
-    bool Query(HWND hTb, RECT* out) {
+    void Refresh(HWND hTb) {
         const DWORD now = GetTickCount();
-        if (lastTaskbar == hTb && lastTick != 0 && (now - lastTick) < 2000) {
-            if (lastFound) *out = lastRect;
-            return lastFound;
-        }
+        if (lastTaskbar == hTb && lastTick != 0 && (now - lastTick) < 2000) return;
         if (!uia && !uiaFailed) {
             HRESULT hr = CoCreateInstance(kCLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
                                           kIID_IUIAutomation, reinterpret_cast<void**>(&uia));
@@ -1246,48 +1252,81 @@ struct WidgetsProbe {
                 uia = nullptr;
             }
         }
-        bool found = false;
-        RECT foundRect{};
+        bool wFound = false;
+        RECT wRect{};
+        bool aFound = false;
+        LONG aRight = 0;
         if (uia) {
             IUIAutomationElement* root = nullptr;
+            RECT tb{};
+            GetWindowRect(hTb, &tb);
+            HWND hTray = FindWindowExW(hTb, nullptr, L"TrayNotifyWnd", nullptr);
+            RECT tray{};
+            LONG trayLeft = tb.right;
+            if (hTray && GetWindowRect(hTray, &tray) && tray.left > tb.left) trayLeft = tray.left;
+            HWND hStart = FindWindowExW(hTb, nullptr, L"Start", nullptr);
+            RECT start{};
+            LONG startLeft = tb.left;
+            bool hasStart = false;
+            if (hStart && GetWindowRect(hStart, &start) && start.right > start.left) {
+                startLeft = start.left;
+                hasStart = true;
+            }
             if (SUCCEEDED(uia->ElementFromHandle(hTb, &root)) && root) {
-                VARIANT v;
-                VariantInit(&v);
-                v.vt = VT_BSTR;
-                v.bstrVal = SysAllocString(L"WidgetsButton");
                 IUIAutomationCondition* cond = nullptr;
-                if (v.bstrVal && SUCCEEDED(uia->CreatePropertyCondition(30011 /*UIA_AutomationIdPropertyId*/, v, &cond)) && cond) {
-                    IUIAutomationElement* el = nullptr;
-                    if (SUCCEEDED(root->FindFirst(static_cast<TreeScope>(4) /*Descendants*/, cond, &el)) && el) {
-                        RECT rc{};
-                        if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rc)) &&
-                            rc.right > rc.left + 4 && rc.bottom > rc.top + 4) {
-                            RECT tb{};
-                            if (GetWindowRect(hTb, &tb) && rc.right > tb.left && rc.left < tb.right) {
-                                foundRect = rc;
-                                found = true;
+                if (SUCCEEDED(uia->CreateTrueCondition(&cond)) && cond) {
+                    IUIAutomationElementArray* arr = nullptr;
+                    if (SUCCEEDED(root->FindAll(static_cast<TreeScope>(4), cond, &arr)) && arr) {
+                        int len = 0;
+                        arr->get_Length(&len);
+                        for (int i = 0; i < len; ++i) {
+                            IUIAutomationElement* el = nullptr;
+                            if (FAILED(arr->GetElement(i, &el)) || !el) continue;
+                            RECT rc{};
+                            if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rc)) &&
+                                rc.right > rc.left + 2 && rc.bottom > rc.top + 2) {
+                                BSTR aid = nullptr;
+                                if (SUCCEEDED(el->get_CurrentAutomationId(&aid)) && aid) {
+                                    if (wcscmp(aid, L"WidgetsButton") == 0 &&
+                                        rc.right > rc.left + 4 && rc.bottom > rc.top + 4 &&
+                                        rc.right > tb.left && rc.left < tb.right) {
+                                        wFound = true;
+                                        wRect = rc;
+                                    }
+                                    SysFreeString(aid);
+                                }
+                                CONTROLTYPEID ct = 0;
+                                if (SUCCEEDED(el->get_CurrentControlType(&ct)) && ct == 50000 /*Button*/) {
+                                    bool inside = rc.top >= tb.top - 2 && rc.bottom <= tb.bottom + 2;
+                                    bool inAppRegion = rc.right <= trayLeft - 2 &&
+                                                       rc.left >= (hasStart ? startLeft - 2 : tb.left);
+                                    if (inside && inAppRegion && rc.right > aRight) {
+                                        aRight = rc.right;
+                                        aFound = true;
+                                    }
+                                }
                             }
+                            el->Release();
                         }
-                        el->Release();
+                        arr->Release();
                     }
                     cond->Release();
                 }
-                VariantClear(&v);
                 root->Release();
             }
         }
         lastTaskbar = hTb;
         lastTick = now;
-        lastFound = found;
-        lastRect = foundRect;
-        if (found) *out = foundRect;
-        return found;
+        widgetsFound = wFound;
+        widgetsRect = wRect;
+        appRightFound = aFound;
+        appRight = aRight;
     }
 
     bool Unavailable() const { return uiaFailed && uia == nullptr; }
 };
 
-WidgetsProbe g_widgetsProbe;
+TaskbarUiaProbe g_uiaProbe;
 
 double QueryDpiScale(HWND hwnd) {
     using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -1348,17 +1387,24 @@ TaskbarAnchor QueryTaskbar(bool includeWidgets) {
             a.hasTray = true;
         }
     }
+    g_uiaProbe.Refresh(hTb);
     if (includeWidgets) {
-        RECT wr{};
-        if (g_widgetsProbe.Query(hTb, &wr)) {
-            a.widgets = wr;
+        if (g_uiaProbe.widgetsFound) {
+            a.widgets = g_uiaProbe.widgetsRect;
             a.hasWidgets = true;
-        } else if (g_widgetsProbe.Unavailable()) {
+        } else if (g_uiaProbe.Unavailable()) {
             a.widgets = RECT{a.taskbar.left, a.taskbar.top,
                              a.taskbar.left + static_cast<LONG>(std::lround(170.0 * a.dpiScale)),
                              a.taskbar.bottom};
             a.hasWidgets = true;
         }
+    }
+    if (g_uiaProbe.appRightFound) {
+        a.appIconsRight = g_uiaProbe.appRight;
+        a.hasAppIcons = true;
+    } else if (a.hasApps) {
+        a.appIconsRight = a.apps.right;
+        a.hasAppIcons = true;
     }
     return a;
 }
@@ -1462,7 +1508,7 @@ void TickWidget(HWND hwnd) {
     int wantGpu = gpuCount > 0 ? std::clamp(cfg.gpuIndex, 0, gpuCount - 1) : 0;
     if (g_sensors->SelectedGpuIndex() != wantGpu) g_sensors->SelectGpu(L"", wantGpu);
 
-    TaskbarAnchor anchor = QueryTaskbar(cfg.placement == 0);
+    TaskbarAnchor anchor = QueryTaskbar(true);
     if (!anchor.valid) {
         HideIfVisible(hwnd);
         return;
@@ -1474,6 +1520,14 @@ void TickWidget(HWND hwnd) {
     rd.gpu = g_sensors->Gpu();
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
+    {
+        DWORD light = 0, sz = sizeof(light);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &sz) != ERROR_SUCCESS) {
+            light = 0;
+        }
+        rd.lightTaskbar = (light != 0);
+    }
 
     const std::vector<int> order = BuildOrder(cfg);
     const int N = static_cast<int>(order.size());
@@ -1537,62 +1591,85 @@ void TickWidget(HWND hwnd) {
         g_renderer->Measure(rd, &w, &h);
         return std::make_pair(w, h);
     };
-    auto applyFit = [&](int availPx) {
-        auto wh = measureNow();
-        if (availPx > 0 && wh.first > availPx) {
-            double fit = static_cast<double>(availPx) / static_cast<double>(wh.first);
-            rd.scale *= fit;
-            wh = measureNow();
-            if (availPx > 0 && wh.first > availPx) {
-                rd.scale *= (static_cast<double>(availPx) / static_cast<double>(wh.first)) * 0.995;
-                wh = measureNow();
-            }
-        }
-        return wh;
-    };
 
     int pw = 0, ph = 0;
     int x = 0, y = 0;
     bool placed = false;
-    const double kMinLeftFit = 0.50;
     const double dpiScale = anchor.dpiScale;
     const int gapPx = std::max(4, static_cast<int>(std::lround(8.0 * anchor.dpiScale)));
     const int edgePx = std::max(4, static_cast<int>(std::lround(6.0 * anchor.dpiScale)));
 
+    auto trySlot = [&](int availPx, double minFit) -> bool {
+        if (availPx <= 0) return false;
+        chooseCols(availPx, dpiScale);
+        auto wh = measureNow();
+        if (wh.first > availPx) {
+            double fit = static_cast<double>(availPx) / static_cast<double>(wh.first);
+            if (fit < minFit) return false;
+            rd.scale = dpiScale * fit;
+            wh = measureNow();
+            if (wh.first > availPx) {
+                rd.scale *= (static_cast<double>(availPx) / static_cast<double>(wh.first)) * 0.995;
+                wh = measureNow();
+            }
+        }
+        pw = wh.first;
+        ph = wh.second;
+        return true;
+    };
+    auto leftSlot = [&](int* outX) -> int {
+        int lx = 0, rl = 0;
+        if (!GetLeftSlot(anchor, &lx, &rl)) return -1;
+        if (outX) *outX = lx;
+        return rl - lx;
+    };
+    auto rightSlot = [&](int* outLeft, int* outRight) -> int {
+        int ll = anchor.taskbar.left + edgePx;
+        if (anchor.hasAppIcons) ll = std::max(ll, static_cast<int>(anchor.appIconsRight) + gapPx);
+        else if (anchor.hasApps) ll = std::max(ll, static_cast<int>(anchor.apps.right) + gapPx);
+        int rl = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
+                                : static_cast<int>(anchor.taskbar.right) - edgePx;
+        if (outLeft) *outLeft = ll;
+        if (outRight) *outRight = rl;
+        return rl - ll;
+    };
+
     if (cfg.placement == 0) {
-        int leftX = 0, rightLim = 0;
-        if (GetLeftSlot(anchor, &leftX, &rightLim)) {
-            const int avail = rightLim - leftX;
-            chooseCols(avail, dpiScale);
-            auto wh = measureNow();
-            if (wh.first <= avail) {
-                pw = wh.first; ph = wh.second;
-                x = leftX;
+        int lx = 0;
+        int avail = leftSlot(&lx);
+        if (avail > 0 && trySlot(avail, 0.50)) {
+            x = lx;
+            placed = true;
+        }
+    }
+    if (!placed) {
+        int ll = 0, rl = 0;
+        int avail = rightSlot(&ll, &rl);
+        if (cfg.placement != 0) {
+            // Right placement only when the real gap before the tray is usable;
+            // otherwise fall back to the left slot instead of overlapping icons.
+            if (trySlot(avail, 0.68)) {
+                x = std::max(ll, rl - pw);
                 placed = true;
             } else {
-                double fit = static_cast<double>(avail) / static_cast<double>(wh.first);
-                if (fit >= kMinLeftFit) {
-                    wh = applyFit(avail);
-                    pw = wh.first; ph = wh.second;
-                    x = leftX;
+                int lx = 0;
+                int lavail = leftSlot(&lx);
+                if (lavail > 0 && trySlot(lavail, 0.50)) {
+                    x = lx;
                     placed = true;
                 }
-                // else: not enough room even scaled -> fall through to right slot
+            }
+        }
+        if (!placed) {
+            if (trySlot(avail, 0.0)) {
+                x = std::max(ll, rl - pw);
+                placed = true;
             }
         }
     }
     if (!placed) {
-        int leftLim = anchor.taskbar.left + edgePx;
-        if (anchor.hasApps) leftLim = std::max(leftLim, static_cast<int>(anchor.apps.right) + gapPx);
-        int rightLim = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
-                                      : static_cast<int>(anchor.taskbar.right) - edgePx;
-        const int avail = rightLim - leftLim;
-        chooseCols(avail, dpiScale);
-        auto wh = applyFit(avail);
-        pw = wh.first; ph = wh.second;
-        x = rightLim - pw;
-        if (x < leftLim) x = leftLim;
-        placed = true;
+        HideIfVisible(hwnd);
+        return;
     }
 
     y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
