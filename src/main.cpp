@@ -20,8 +20,13 @@ namespace {
 const wchar_t* kAppName = L"Taskbar SysMon";
 const wchar_t* kAppVersion = L"0.1.0";
 const UINT WM_TRAY = WM_APP + 1;
+const UINT WM_APP_FOREGROUND = WM_APP + 2;
 const UINT_PTR TIMER_POLL = 1;
 const UINT_PTR TIMER_TOPCHECK = 2;
+const UINT_PTR TIMER_TOPBOOST = 3;
+
+class App;
+App* g_appForEvents = nullptr;
 
 bool g_logEnabled = false;
 
@@ -97,8 +102,12 @@ void SetStartupEnabled(bool on) {
 
 class App {
 public:
-    explicit App(HINSTANCE hInst) : hInst_(hInst) {}
-    ~App() { if (gdiToken_) Gdiplus::GdiplusShutdown(gdiToken_); }
+    explicit App(HINSTANCE hInst) : hInst_(hInst) { g_appForEvents = this; }
+    ~App() {
+        if (winEventHook_) UnhookWinEvent(winEventHook_);
+        if (g_appForEvents == this) g_appForEvents = nullptr;
+        if (gdiToken_) Gdiplus::GdiplusShutdown(gdiToken_);
+    }
 
     bool Init();
     int Run();
@@ -114,6 +123,8 @@ private:
     HWND overlay_ = nullptr;
     bool overlayShown_ = false;
     bool menuOpen_ = false;
+    HWINEVENTHOOK winEventHook_ = nullptr;
+    ULONGLONG boostUntil_ = 0;
     UINT taskbarCreatedMsg_ = 0;
     std::wstring lastTip_;
 
@@ -121,6 +132,7 @@ private:
 
     static LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    static void CALLBACK WinEventProc(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD thread, DWORD time);
     LRESULT HostMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT OverlayMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
@@ -182,8 +194,18 @@ bool App::Init() {
     UpdateTooltip();
     SetTimer(host_, TIMER_POLL, 1000, nullptr);
     SetTimer(host_, TIMER_TOPCHECK, 200, nullptr);
+    winEventHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+                                    WinEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     Tick();
     return true;
+}
+
+void CALLBACK App::WinEventProc(HWINEVENTHOOK, DWORD event, HWND, LONG, LONG, DWORD, DWORD) {
+    // A foreground change (Start menu, app switch...) can make Windows raise the taskbar
+    // above our layered window. Re-assert z-order immediately and poll fast briefly.
+    if (g_appForEvents && event == EVENT_SYSTEM_FOREGROUND && g_appForEvents->host_) {
+        PostMessageW(g_appForEvents->host_, WM_APP_FOREGROUND, 0, 0);
+    }
 }
 
 int App::Run() {
@@ -534,8 +556,19 @@ LRESULT App::HostMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
         case WM_TIMER:
-            if (wp == TIMER_POLL) Tick();
-            else if (wp == TIMER_TOPCHECK) EnsureOnTop();
+            if (wp == TIMER_POLL) {
+                Tick();
+            } else if (wp == TIMER_TOPCHECK) {
+                EnsureOnTop();
+            } else if (wp == TIMER_TOPBOOST) {
+                EnsureOnTop();
+                if (GetTickCount64() >= boostUntil_) KillTimer(hwnd, TIMER_TOPBOOST);
+            }
+            return 0;
+        case WM_APP_FOREGROUND:
+            boostUntil_ = GetTickCount64() + 1200;
+            EnsureOnTop();
+            SetTimer(host_, TIMER_TOPBOOST, 16, nullptr);
             return 0;
         case WM_TRAY: {
             UINT ev = static_cast<UINT>(lp);
@@ -557,6 +590,7 @@ LRESULT App::HostMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_DESTROY:
             KillTimer(hwnd, TIMER_POLL);
             KillTimer(hwnd, TIMER_TOPCHECK);
+            KillTimer(hwnd, TIMER_TOPBOOST);
             RemoveTrayIcon();
             if (overlay_) DestroyWindow(overlay_);
             PostQuitMessage(0);
