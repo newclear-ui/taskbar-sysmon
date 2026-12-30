@@ -25,6 +25,7 @@
 #include <pdhmsg.h>
 #include <dxgi.h>
 #include <uiautomationclient.h>
+#include "TaskbarXaml.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1239,6 +1240,8 @@ struct TaskbarUiaProbe {
     RECT widgetsRect{};
     bool appRightFound = false;
     LONG appRight = 0;
+    bool trayFound = false;
+    LONG trayLeft = 0;
 
     // Last known good rects for the current taskbar geometry. UIA can miss the
     // widgets/weather button (or app buttons) for a moment when the taskbar
@@ -1277,13 +1280,19 @@ struct TaskbarUiaProbe {
         RECT wRect{};
         bool aFound = false;
         LONG aRight = 0;
+        LONG finalTrayLeft = tbOuter.right;
+        bool finalTrayFound = false;
         if (uia) {
             IUIAutomationElement* root = nullptr;
             RECT tb = tbOuter;
             HWND hTray = FindWindowExW(hTb, nullptr, L"TrayNotifyWnd", nullptr);
             RECT tray{};
             LONG trayLeft = tb.right;
-            if (hTray && GetWindowRect(hTray, &tray) && tray.left > tb.left) trayLeft = tray.left;
+            bool trayFallbackValid = false;
+            if (hTray && GetWindowRect(hTray, &tray) && tray.left > tb.left && tray.right > tray.left) {
+                trayLeft = tray.left;
+                trayFallbackValid = true;
+            }
             HWND hStart = FindWindowExW(hTb, nullptr, L"Start", nullptr);
             RECT start{};
             LONG startLeft = tb.left;
@@ -1299,6 +1308,38 @@ struct TaskbarUiaProbe {
                     if (SUCCEEDED(root->FindAll(static_cast<TreeScope>(4), cond, &arr)) && arr) {
                         int len = 0;
                         arr->get_Length(&len);
+                        // First pass: locate the real tray start from the XAML tray
+                        // buttons (SystemTray.*). The TrayNotifyWnd HWND rect can be
+                        // out of sync with the XAML tray when taskbar XAML margins are
+                        // modified, while the tray buttons keep their true position.
+                        bool uiaTrayFound = false;
+                        LONG uiaTrayLeft = tb.right;
+                        for (int i = 0; i < len; ++i) {
+                            IUIAutomationElement* el = nullptr;
+                            if (FAILED(arr->GetElement(i, &el)) || !el) continue;
+                            RECT rc{};
+                            if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rc)) && rc.right > rc.left + 4 &&
+                                rc.top >= tb.top - 2 && rc.bottom <= tb.bottom + 2) {
+                                BSTR cls = nullptr;
+                                if (SUCCEEDED(el->get_CurrentClassName(&cls)) && cls) {
+                                    if (wcsncmp(cls, L"SystemTray.", 11) == 0 &&
+                                        (!uiaTrayFound || rc.left < uiaTrayLeft)) {
+                                        uiaTrayLeft = rc.left;
+                                        uiaTrayFound = true;
+                                    }
+                                    SysFreeString(cls);
+                                }
+                            }
+                            el->Release();
+                        }
+                        if (uiaTrayFound) {
+                            trayLeft = uiaTrayLeft;
+                            finalTrayLeft = uiaTrayLeft;
+                            finalTrayFound = true;
+                        } else if (trayFallbackValid) {
+                            finalTrayLeft = trayLeft;
+                            finalTrayFound = true;
+                        }
                         for (int i = 0; i < len; ++i) {
                             IUIAutomationElement* el = nullptr;
                             if (FAILED(arr->GetElement(i, &el)) || !el) continue;
@@ -1318,21 +1359,11 @@ struct TaskbarUiaProbe {
                                     }
                                     SysFreeString(aid);
                                 }
-                                // Only real taskbar app buttons count for the app icon edge.
-                                // (In left-aligned taskbar mode the Widgets/weather button sits
-                                // on the right side and must not be mistaken for an app icon.)
+                                // Count taskbar app buttons (ControlType.Button) for the app
+                                // icon edge, excluding the Widgets/weather button.
                                 bool isAppButton = false;
-                                bool haveClass = false;
-                                BSTR cls = nullptr;
-                                if (SUCCEEDED(el->get_CurrentClassName(&cls)) && cls) {
-                                    haveClass = true;
-                                    isAppButton = (wcscmp(cls, L"Taskbar.TaskListButtonAutomationPeer") == 0);
-                                    SysFreeString(cls);
-                                }
                                 CONTROLTYPEID ct = 0;
-                                if (!haveClass && !isWidgetsBtn &&
-                                    SUCCEEDED(el->get_CurrentControlType(&ct)) && ct == 50000 /*Button*/) {
-                                    // Fallback for builds without the TaskListButtonAutomationPeer class.
+                                if (!isWidgetsBtn && SUCCEEDED(el->get_CurrentControlType(&ct)) && ct == 50000 /*Button*/) {
                                     isAppButton = true;
                                 }
                                 if (isAppButton && !isWidgetsBtn) {
@@ -1374,6 +1405,8 @@ struct TaskbarUiaProbe {
         widgetsRect = wRect;
         appRightFound = aFound;
         appRight = aRight;
+        trayFound = finalTrayFound;
+        trayLeft = finalTrayLeft;
     }
 
     void Invalidate() {
@@ -1449,6 +1482,13 @@ TaskbarAnchor QueryTaskbar(bool includeWidgets) {
         }
     }
     g_uiaProbe.Refresh(hTb);
+    if (g_uiaProbe.trayFound && g_uiaProbe.trayLeft > a.taskbar.left && g_uiaProbe.trayLeft < a.taskbar.right) {
+        a.tray.left = g_uiaProbe.trayLeft;
+        a.tray.top = a.taskbar.top;
+        a.tray.right = a.taskbar.right;
+        a.tray.bottom = a.taskbar.bottom;
+        a.hasTray = true;
+    }
     if (includeWidgets) {
         if (g_uiaProbe.widgetsFound) {
             a.widgets = g_uiaProbe.widgetsRect;
@@ -1659,39 +1699,20 @@ void RegRemoveValue(HKEY root, const wchar_t* sub, const wchar_t* name) {
     RegCloseKey(k);
 }
 
-// Returns true when TaskbarAl was changed (so the caller can wait for the
-// taskbar to re-layout and refresh the UIA probe).
-bool ApplyTaskbarShiftSetting(bool wantLeftAligned) {
-    const wchar_t* ourKey = L"Software\\TaskbarSysMon";
-    if (wantLeftAligned) {
-        DWORD orig = 1;
-        if (!RegReadDword(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal", &orig)) {
-            DWORD cur = 1;
-            if (!RegReadDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", &cur)) cur = 1;
-            RegWriteDword(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal", cur);
-            orig = cur;
-        }
-        DWORD cur = 1;
-        if (!RegReadDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", &cur) || cur != 0) {
-            if (RegWriteDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", 0)) {
-                V2Log(L"taskbar set to left alignment for right placement (original TaskbarAl=%lu)", orig);
-                return true;
-            }
-        }
-        return false;
-    }
+// Migrate from the older v2 prototype that changed the global taskbar
+// alignment (TaskbarAl). Restore the original alignment if that marker exists.
+void RestoreLegacyTaskbarAl() {
     DWORD orig = 1;
-    if (RegReadDword(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal", &orig)) {
+    if (RegReadDword(HKEY_CURRENT_USER, L"Software\\TaskbarSysMon", L"TaskbarAlOriginal", &orig)) {
         RegWriteDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", orig);
-        RegRemoveValue(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal");
-        V2Log(L"taskbar alignment restored (TaskbarAl=%lu)", orig);
-        return true;
+        RegRemoveValue(HKEY_CURRENT_USER, L"Software\\TaskbarSysMon", L"TaskbarAlOriginal");
+        V2Log(L"legacy TaskbarAl override restored (TaskbarAl=%lu)", orig);
     }
-    return false;
 }
 
 void TickWidget(HWND hwnd) {
     if (!g_renderer || !g_sensors) return;
+    tsxaml::StartInit();
     HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
     if (!hTaskbar || !IsWindowVisible(hTaskbar) || IsFullScreenBlockingTaskbar(hTaskbar)) {
         HideIfVisible(hwnd);
@@ -1714,11 +1735,6 @@ void TickWidget(HWND hwnd) {
     cfg.minVisible = s.minVisible;
     cfg.rotateSeconds = s.rotateSeconds;
     cfg.shiftTaskbarLeft = s.shiftTaskbarLeft;
-
-    if (ApplyTaskbarShiftSetting(cfg.shiftTaskbarLeft && cfg.placement == 1)) {
-        Sleep(450); // let explorer re-layout the taskbar before measuring anchors
-        g_uiaProbe.Invalidate();
-    }
 
     int gpuCount = static_cast<int>(g_sensors->Gpus().size());
     int wantGpu = gpuCount > 0 ? std::clamp(cfg.gpuIndex, 0, gpuCount - 1) : 0;
@@ -1780,6 +1796,79 @@ void TickWidget(HWND hwnd) {
         return order[startIdx + static_cast<int>(step % static_cast<unsigned long long>(rem))];
     };
 
+    const int gapPx = std::max(4, static_cast<int>(std::lround(8.0 * anchor.dpiScale)));
+    const int edgePx = std::max(4, static_cast<int>(std::lround(6.0 * anchor.dpiScale)));
+
+    // Right placement: reserve space between the app list and the tray by
+    // growing the TaskbarFrameRepeater's right margin (XAML). The centered
+    // Start/Search/app list group shifts left by the needed amount while the
+    // weather widget and tray stay in place.
+    static ULONGLONG g_nextMarginAdjustTick = 0;
+    if (cfg.shiftTaskbarLeft && cfg.placement == 1) {
+        if (tsxaml::IsReady() && GetTickCount64() >= g_nextMarginAdjustTick) {
+            RenderData probe = rd;
+            probe.cols = order;
+            probe.rotateMetric = 0;
+            probe.rotateWidth = 0;
+            probe.scale = anchor.dpiScale;
+            int fullW = 0, fullH = 0;
+            g_renderer->Measure(probe, &fullW, &fullH);
+            int applied = tsxaml::AppliedRightMarginPx();
+            int shiftApplied = applied / 2;
+            int trayLeft = anchor.hasTray ? static_cast<int>(anchor.tray.left)
+                                          : static_cast<int>(anchor.taskbar.right) - edgePx;
+            int appRight = anchor.hasAppIcons
+                               ? static_cast<int>(anchor.appIconsRight)
+                               : (anchor.hasApps ? static_cast<int>(anchor.apps.right)
+                                                 : static_cast<int>(anchor.taskbar.left) + edgePx);
+            int baselineAppRight = appRight + shiftApplied;
+            int baselineStartLeft = anchor.hasStart ? static_cast<int>(anchor.start.left) + shiftApplied
+                                                    : baselineAppRight;
+            int currentGap = trayLeft - appRight;
+            // Right slot: [appRight + gap] .. [trayLeft - gap]; need room for
+            // the full capsule plus a gap on each side.
+            int needGap = fullW + 2 * gapPx;
+            int additional = std::max(0, needGap - currentGap);
+            int totalShift = shiftApplied + additional;
+            int maxShift = baselineStartLeft -
+                           (anchor.hasWidgets ? static_cast<int>(anchor.widgets.right) + gapPx
+                                              : static_cast<int>(anchor.taskbar.left) + edgePx);
+            if (maxShift < 0) maxShift = 0;
+            if (totalShift > maxShift) totalShift = maxShift;
+            if (totalShift < 0) totalShift = 0;
+            int wantMargin = totalShift * 2;
+            if (wantMargin != applied &&
+                (std::abs(wantMargin - applied) >= 4 || (applied == 0) != (wantMargin == 0))) {
+                V2Log(L"reserve: applied=%d fullW=%d trayL=%d appR=%d startL=%d widgetsR=%d add=%d total=%d max=%d want=%d",
+                      applied, fullW, trayLeft, appRight, anchor.hasStart ? static_cast<int>(anchor.start.left) : -1,
+                      anchor.hasWidgets ? static_cast<int>(anchor.widgets.right) : -1, additional, totalShift,
+                      maxShift, wantMargin);
+                if (tsxaml::ApplyRightMarginPx(hTaskbar, wantMargin)) {
+                    // Give the taskbar layout/animation time to settle before measuring.
+                    Sleep(650);
+                    g_uiaProbe.Invalidate();
+                    anchor = QueryTaskbar(true);
+                    if (!anchor.valid) {
+                        HideIfVisible(hwnd);
+                        return;
+                    }
+                    g_nextMarginAdjustTick = GetTickCount64() + 2200;
+                }
+            }
+        }
+    } else {
+        if (tsxaml::IsApplied() || tsxaml::HasStoredBaseline()) {
+            tsxaml::ResetRightMargin(hTaskbar);
+            Sleep(650);
+            g_uiaProbe.Invalidate();
+            anchor = QueryTaskbar(true);
+            if (!anchor.valid) {
+                HideIfVisible(hwnd);
+                return;
+            }
+        }
+    }
+
     // Choose columns for the available pixel width at the given scale.
     // If the full order doesn't fit, lower-priority items collapse into one
     // rotating cell while at least minVisible priority columns stay visible.
@@ -1830,8 +1919,6 @@ void TickWidget(HWND hwnd) {
     int x = 0, y = 0;
     bool placed = false;
     const double dpiScale = anchor.dpiScale;
-    const int gapPx = std::max(4, static_cast<int>(std::lround(8.0 * anchor.dpiScale)));
-    const int edgePx = std::max(4, static_cast<int>(std::lround(6.0 * anchor.dpiScale)));
 
     auto trySlot = [&](int availPx, double minFit) -> bool {
         if (availPx <= 0) return false;
@@ -2118,6 +2205,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI TaskbarSysMonWidgetThread(LPVOID) 
     ResetEvent(g_quitEvent);
 
     V2Log(L"widget thread starting (pid=%lu)", pid);
+    RestoreLegacyTaskbarAl();
+    tsxaml::StartInit();
     LoadSettings();
     GdiplusStartupInput gdiplusStartupInput;
     if (GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr) != Ok) {
@@ -2155,8 +2244,11 @@ extern "C" __declspec(dllexport) DWORD WINAPI TaskbarSysMonWidgetThread(LPVOID) 
     CloseHandle(g_hThread);
     g_hThread = nullptr;
     g_threadId = 0;
-    // Restore the taskbar alignment if we changed it for right placement.
-    ApplyTaskbarShiftSetting(false);
+    // Restore the taskbar app-list margin if we reserved space for right placement.
+    if (tsxaml::IsApplied() || tsxaml::HasStoredBaseline()) {
+        HWND hTb = FindWindowW(L"Shell_TrayWnd", nullptr);
+        if (hTb) tsxaml::ResetRightMargin(hTb);
+    }
     if (g_hQueueReady) { CloseHandle(g_hQueueReady); g_hQueueReady = nullptr; }
     if (g_hExitEvent) { CloseHandle(g_hExitEvent); g_hExitEvent = nullptr; }
     if (g_gdiplusToken) { GdiplusShutdown(g_gdiplusToken); g_gdiplusToken = 0; }

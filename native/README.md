@@ -82,10 +82,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
   - GPU 인덱스(0~15, 0 = 첫 번째 GPU)
   - **오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)** — 기본 켜짐.
-    켜면 오른쪽 배치 중 Windows 작업표시줄을 왼쪽 정렬(`TaskbarAl=0`)로 전환해 시작·검색·실행 앱 목록을
-    왼쪽으로 옮기고, 날씨/위젯 버튼은 트레이 앞으로 이동시켜 그 앞에 캡슐이 들어갈 공간을 만듭니다.
-    왼쪽 배치로 바꾸거나 이 옵션을 끄면 원래 작업표시줄 정렬(`TaskbarAlOriginal`)로 복원합니다.
+    켜면 오른쪽 배치 중 작업표시줄 XAML의 앱 목록(`TaskbarFrameRepeater`) 오른쪽 여백을 필요한 만큼 늘려,
+    가운데 정렬된 시작·검색·실행 앱 목록이 **필요한 만큼만 왼쪽으로 이동**합니다. 트레이(26300 빌드에서는
+    트레이 프레임의 반대 여백으로 보정)와 날씨 위젯은 제자리에 남고, 앱 목록과 트레이 사이에 캡슐이
+    들어갈 공간이 생깁니다. 왼쪽 배치로 바꾸거나 옵션을 끄거나 위젯을 종료하면 여백을 원래대로 되돌립니다.
     꺼 둔 상태에서 오른쪽 공간이 부족하면 겹침 방지를 위해 왼쪽 슬롯으로 폴백합니다.
+    - 작업표시줄 XAML 접근에는 `taskbar.dll` 기호가 필요해 첫 실행(또는 Windows 업데이트 후) 시
+      Microsoft 기호 서버에서 `Taskbar.pdb`를 내려받아 `%LOCALAPPDATA%\TaskbarSysMon\symbols`에 캐시합니다.
+      기호를 준비하지 못하면 여백 조정 없이 기존 방식(공간 충분 시 오른쪽, 부족 시 왼쪽 폴백)으로 동작합니다.
   - Windows 시작 시 자동 실행 (`HKCU\...\Run` 값 `TaskbarSysMonV2Agent`)
 - **About 창**: 버전·구성 요소·라이선스·GitHub 링크(별도 창, "GitHub 열기" 버튼)
 - **종료**: 트레이 종료 시 위젯을 내리고 감시자를 종료합니다. 자동 실행을 꺼 두지 않으면 다음 로그온에 다시 시작합니다.
@@ -103,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 .\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
 .\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
 .\native\set-settings.ps1 -GpuIndex 0
-.\native\set-settings.ps1 -Placement right -ShiftTaskbarLeft 1   # 오른쪽 배치 시 작업표시줄 왼쪽 정렬
+.\native\set-settings.ps1 -Placement right -ShiftTaskbarLeft 1   # 오른쪽 배치 시 시작·앱 목록을 필요한 만큼 왼쪽으로
 ```
 
 기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan`,
@@ -150,11 +154,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   `—` 대시 행을 표시하지 않고 CPU 행만 작업표시줄 중앙에 정렬해 표시
 - 1줄 모드 정상(CPU만 컴팩트 표시), explorer.exe 강제 재시작 후 새 PID에 자동 재주입·복구 확인
 - 새 위젯(날씨 침범 방지) + 새 에이전트(트레이/설정/About)로 갱신 후 정상 동작 확인
-- **오른쪽 배치 + 작업표시줄 왼쪽 정렬(`shiftTaskbarLeft=1`)** 검증: 시작·검색·실행 앱 목록이 왼쪽으로
-  이동하고, 캡슐이 앱 목록과 날씨 위젯 사이 오른쪽 공간에 겹침 없이 배치됨 (아래 스크린샷)
-- 스크린샷: `../docs/screenshots/native-v2-5600g.png`, `../docs/screenshots/native-v2-right-5600g.png`
+- **오른쪽 배치 공간 자동 확보(`shiftTaskbarLeft=1`)** 검증:
+  - R-5800X3D(앱 16개로 오른쪽 공간 부족): 시작 644→411, 앱 목록 끝 1915→1683으로 **233px만 왼쪽 이동**,
+    트레이(2072~2560)·날씨(8~198)는 그대로. 캡슐이 앱 목록과 트레이 사이(1693~2062)에 겹침 없이 배치됨
+  - R-5600G(앱 6개, 오른쪽 공간 충분): 이동 없이 가운데 정렬 유지, 캡슐이 앱 목록과 트레이 사이
+    (1732~2101)에 배치됨 — 아래 스크린샷
+- 스크린샷: `../docs/screenshots/native-v2-5600g.png`, `../docs/screenshots/native-v2-right-5600g.png`,
+  `../docs/screenshots/native-v2-right-shifted.png`
 
-![5600g right aligned](../docs/screenshots/native-v2-right-5600g.png)
+![5600g right](../docs/screenshots/native-v2-right-5600g.png)
+
+![5800x3d right shifted](../docs/screenshots/native-v2-right-shifted.png)
 
 ## 제한
 
@@ -163,7 +173,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - NVIDIA GPU가 없는 시스템(예: 5600G iGPU)에서는 GPU 행을 자동으로 숨깁니다. AMD/Intel GPU 지표를
     표시하려면 ADL/IGCL 백엔드 구현이 필요합니다.
 - v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하는 방식이라 일부 보안 소프트웨어/정책 환경에서는
-  차단될 수 있습니다. (외부 네트워크 통신 없음, 파일은 `C:\Program Files\TaskbarSysMon\v2\`)
+  차단될 수 있습니다. (파일은 `C:\Program Files\TaskbarSysMon\v2\`; 처음 한 번 Microsoft 기호 서버에서
+  `Taskbar.pdb`만 내려받으며 사용자 데이터는 전송하지 않음)
+- 작업표시줄 XAML 여백 조정은 현재 Windows 11 빌드 26300(`taskbar.dll`)에서 검증했습니다. Windows 업데이트로
+  `taskbar.dll`이 바뀌면 새 PDB를 자동으로 내려받아 다시 맞추며, 기호를 못 구하면 여백 조정 없이 동작합니다.
 - 에이전트는 로그온 시 `HKCU\...\Run`으로 시작합니다. v2를 완전히 제거하려면 `restore-v1.ps1` 실행 후
   `C:\Program Files\TaskbarSysMon\v2\`를 정리하면 됩니다(파일 삭제는 수동).
 

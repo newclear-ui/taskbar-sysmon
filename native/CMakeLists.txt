@@ -13,11 +13,18 @@ target_compile_definitions(TaskbarSysMonV2Bootstrap PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonV2Bootstrap PRIVATE ${COMMON_OPTS})
 
 # Native port of the Windhawk mod widget (loaded by the bootstrap inside explorer.exe).
-add_library(TaskbarSysMonV2Widget SHARED widget/TaskbarSysMonWidget.cpp)
-target_compile_definitions(TaskbarSysMonV2Widget PRIVATE ${COMMON_DEFS})
-target_compile_options(TaskbarSysMonV2Widget PRIVATE ${COMMON_OPTS})
+add_library(TaskbarSysMonV2Widget SHARED widget/TaskbarSysMonWidget.cpp widget/TaskbarXaml.cpp)
+target_compile_definitions(TaskbarSysMonV2Widget PRIVATE ${COMMON_DEFS} _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+target_compile_options(TaskbarSysMonV2Widget PRIVATE ${COMMON_OPTS} /EHsc)
+file(GLOB _cppwinrt_dirs "C:/Program Files (x86)/Windows Kits/10/Include/*/cppwinrt")
+list(SORT _cppwinrt_dirs)
+if(_cppwinrt_dirs)
+    list(GET _cppwinrt_dirs -1 _cppwinrt_dir)
+    target_include_directories(TaskbarSysMonV2Widget PRIVATE "${_cppwinrt_dir}")
+endif()
 target_link_libraries(TaskbarSysMonV2Widget PRIVATE
-    gdiplus pdh ole32 oleaut32 uiautomationcore dxgi user32 gdi32 shell32 advapi32)
+    gdiplus pdh ole32 oleaut32 uiautomationcore dxgi user32 gdi32 shell32 advapi32
+    windowsapp runtimeobject dbghelp urlmon)
 
 # Per-user supervisor + tray icon / Settings / About UI.
 add_executable(TaskbarSysMonV2Agent WIN32 agent/TaskbarSysMonV2Agent.cpp agent/agent.rc)

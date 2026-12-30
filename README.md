@@ -30,9 +30,13 @@ Start 버튼·작업표시줄 아이콘·트레이와 겹치지 않으면서 작
 
 ![native v2 right](docs/screenshots/native-v2-right.png)
 
-오른쪽 배치 + 작업표시줄 왼쪽 정렬(기본 옵션) — 시작·실행 앱 목록을 왼쪽으로 옮기고 앱 목록과 날씨 위젯 사이 오른쪽 공간에 배치 (R-5600G):
+오른쪽 배치 — 앱 아이콘 그룹과 시스템 트레이 사이 (R-5600G, 공간이 충분해 가운데 정렬 유지):
 
 ![native v2 right 5600g](docs/screenshots/native-v2-right-5600g.png)
+
+오른쪽 배치 — 앱이 많아 공간이 부족하면 시작·실행 앱 목록만 필요한 만큼 왼쪽으로 이동하고 트레이·날씨는 유지 (R-5800X3D):
+
+![native v2 right shifted](docs/screenshots/native-v2-right-shifted.png)
 
 R-5600G (ASRock B550M Phantom Gaming 4 + Ryzen 5 5600G, iGPU 전용) 설치·검증 화면 — NVIDIA GPU가 없어
 GPU 행을 자동 숨기고 CPU 행만 표시:
@@ -97,10 +101,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1   # 
 - **날씨·위젯 영역 보호** — UIA 탐색이 우클릭 메뉴 등으로 일시적으로 실패해도 마지막 정상 좌표를 캐시하고,
   탐색 전에도 날씨 영역을 비워 두어 캡슐이 왼쪽 끝으로 튀어 MS 날씨 위젯을 침범하지 않음 (v2)
 - **트레이 아이콘 + 설정 창 + About 창** — 설정(배치·줄 수·항목 on/off·우선순위·최소 고정 열·회전 간격·GPU 인덱스·자동 실행·
-  오른쪽 배치 시 시작/앱 목록 왼쪽 정렬), About(버전·구성 요소·라이선스·GitHub), 위젯 다시 시작, 종료 (v2)
-- **오른쪽 배치 공간 확보** — 오른쪽 배치 시 Windows 작업표시줄을 왼쪽 정렬로 전환해 시작·검색·실행 앱 목록을
-  왼쪽으로 이동(날씨/위젯은 트레이 앞으로 이동)하고, 그 앞 오른쪽 공간에 캡슐을 겹침 없이 배치.
-  왼쪽 배치로 바꾸면 원래 정렬로 복원 (v2, 설정에서 on/off)
+  오른쪽 배치 시 시작/앱 목록 왼쪽 이동), About(버전·구성 요소·라이선스·GitHub), 위젯 다시 시작, 종료 (v2)
+- **오른쪽 배치 공간 확보** — 오른쪽 배치 시 작업표시줄 XAML의 앱 목록 오른쪽 여백을 필요한 만큼 늘려
+  가운데 정렬된 시작·검색·실행 앱 목록만 왼쪽으로 이동(트레이·날씨는 유지)하고, 앱 목록과 트레이 사이
+  오른쪽 공간에 캡슐을 겹침 없이 배치. 왼쪽 배치로 바꾸면 여백 복원 (v2, 설정에서 on/off)
 - **다이내믹 색상** — 온도(TjMax·GPU 한계 대비), 사용률, 전력(한계 대비) 민트→앰버→오렌지→레드. 클럭·팬 중립
 - **다중 GPU** — DXGI + NVML 목록, `gpuIndex` 설정으로 표시할 GPU 1개 선택 (선택 GPU만 폴링, 2개 이상이면 `GPU1`/`GPU2`)
 - **클릭 통과** — 작업표시줄 클릭을 방해하지 않음
@@ -120,7 +124,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1   # 
 - AMD/Intel GPU 센서 `—` (ADL/IGCL 백엔드 미구현). NVIDIA GPU가 없는 시스템(iGPU 전용)에서는 GPU 행을 자동 숨김
 - 캡슐 자체 우클릭 메뉴 없음(클릭 통과). 설정·About·종료는 v2 트레이 아이콘에서, v1은 Windhawk 모드 설정/레지스트리에서 변경
 - Windhawk / Windows 업데이트에 따라 `CreateWindowInBand` 동작이 바뀔 수 있음
-- v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하므로 일부 보안 정책 환경에서는 차단될 수 있음 (외부 통신 없음)
+- 작업표시줄 XAML 여백 조정은 빌드 26300에서 검증 — 첫 실행/Windows 업데이트 후 Microsoft 기호 서버에서 `Taskbar.pdb`를 받아 `%LOCALAPPDATA%\TaskbarSysMon\symbols`에 캐시(사용자 데이터 전송 없음). 기호를 못 구하면 공간 충분 시 오른쪽/부족 시 왼쪽 폴백으로 동작
+- v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하므로 일부 보안 정책 환경에서는 차단될 수 있음
 
 ## 이전 구현 (레거시)
 
