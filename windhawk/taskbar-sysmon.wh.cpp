@@ -254,9 +254,9 @@ struct RenderData {
     std::vector<int> cols; // display columns: 0..4 = metric, 5 = rotating lower-priority cell
     int rotateMetric = 0;
     int rotateWidth = 60;
+    int colW[5] = {38, 30, 52, 40, 36}; // temp, load, clock, power, fan (logical px)
 };
 
-const int kColW[5] = {46, 38, 56, 44, 60}; // temp, load, clock, power, fan (logical px, tightened)
 const int kPadL2 = 4, kPadR2 = 4, kLabelW = 44, kGap2 = 5;
 const int kPadL1 = 4, kPadR1 = 4;
 const int kHeight2 = 44;
@@ -571,7 +571,7 @@ private:
             lo.colW.clear();
             for (size_t i = 0; i < lo.cols.size(); ++i) {
                 int ci = lo.cols[i];
-                int cw = (ci < 5) ? kColW[ci] : d.rotateWidth;
+                int cw = (ci < 5) ? d.colW[ci] : d.rotateWidth;
                 lo.colW.push_back(cw);
                 w += cw;
                 if (i + 1 < lo.cols.size()) w += kGap2;
@@ -1521,6 +1521,17 @@ void TickWidget(HWND hwnd) {
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
     {
+        // Tighter per-metric widths; fan width depends on the units actually present
+        // (CPU RPM needs room, GPU % / missing "--" does not).
+        bool pctFan = (rd.cpu.hasFan && rd.cpu.fanIsPercent) || (rd.gpu.hasFan && rd.gpu.fanIsPercent);
+        bool rpmFan = (rd.cpu.hasFan && !rd.cpu.fanIsPercent) || (rd.gpu.hasFan && !rd.gpu.fanIsPercent);
+        rd.colW[0] = 38; // temp  "88°C"
+        rd.colW[1] = 30; // load  "99%"
+        rd.colW[2] = 52; // clock "4.55GHz"
+        rd.colW[3] = 40; // power "142W"
+        rd.colW[4] = rpmFan ? 58 : (pctFan ? 36 : 22);
+    }
+    {
         DWORD light = 0, sz = sizeof(light);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                          L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &sz) != ERROR_SUCCESS) {
@@ -1536,8 +1547,8 @@ void TickWidget(HWND hwnd) {
 
     auto rotWidthFor = [&](int startIdx) {
         int mw = 0;
-        for (int i = startIdx; i < N; ++i) mw = std::max(mw, kColW[order[i]]);
-        return mw > 0 ? mw : kColW[0];
+        for (int i = startIdx; i < N; ++i) mw = std::max(mw, rd.colW[order[i]]);
+        return mw > 0 ? mw : rd.colW[0];
     };
     auto rotMetricAt = [&](int startIdx) {
         int rem = N - startIdx;
