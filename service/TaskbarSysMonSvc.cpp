@@ -1,0 +1,534 @@
+// TaskbarSysMonSvc - elevated sensor helper for Taskbar SysMon.
+// Runs as LocalSystem (PawnIO device requires Administrators/SYSTEM), reads
+// CPU temperature / package power / CPU fan RPM through PawnIO modules
+// (AMDFamily17.bin + LpcIO.bin) and publishes them to a shared memory section
+// that the non-elevated Windhawk mod can read.
+
+#include <windows.h>
+#include <sddl.h>
+#include <cstdarg>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "advapi32.lib")
+
+namespace {
+
+const wchar_t* kServiceName = L"TaskbarSysMonSvc";
+const wchar_t* kShmName = L"Global\\TaskbarSysMonSensors_v1";
+const wchar_t* kLogPath = L"C:\\ProgramData\\TaskbarSysMon\\service.log";
+
+const uint32_t kShmMagic = 0x54534D31; // 'TSM1'
+const uint32_t kShmVersion = 1;
+const uint32_t kFlagTemp = 1u << 0;
+const uint32_t kFlagPower = 1u << 1;
+const uint32_t kFlagFan = 1u << 2;
+
+struct SharedSensors {
+    volatile LONG seq;
+    uint32_t magic;
+    uint32_t version;
+    uint32_t flags;
+    float cpuTemp;
+    float cpuTempLimit;
+    float cpuPower;
+    float cpuFanRpm;
+    uint32_t fanIndex;
+    uint32_t reserved;
+    uint64_t updatedTickMs;
+};
+
+// ---- PawnIO API
+typedef HRESULT(STDAPICALLTYPE* pawnio_open_t)(PHANDLE);
+typedef HRESULT(STDAPICALLTYPE* pawnio_load_t)(HANDLE, const UCHAR*, SIZE_T);
+typedef HRESULT(STDAPICALLTYPE* pawnio_execute_t)(HANDLE, PCSTR, const ULONG64*, SIZE_T, PULONG64, SIZE_T, PSIZE_T);
+typedef HRESULT(STDAPICALLTYPE* pawnio_close_t)(HANDLE);
+
+pawnio_open_t p_pawnio_open = nullptr;
+pawnio_load_t p_pawnio_load = nullptr;
+pawnio_execute_t p_pawnio_execute = nullptr;
+pawnio_close_t p_pawnio_close = nullptr;
+
+HMODULE g_pawnioLib = nullptr;
+
+SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
+SERVICE_STATUS g_status{};
+HANDLE g_stopEvent = nullptr;
+HANDLE g_workerThread = nullptr;
+HANDLE g_shmHandle = nullptr;
+SharedSensors* g_shm = nullptr;
+wchar_t g_exeDir[MAX_PATH] = {};
+
+void Log(const char* fmt, ...) {
+    FILE* f = nullptr;
+    if (fopen_s(&f, "C:\\ProgramData\\TaskbarSysMon\\service.log", "a") != 0 || !f) return;
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d ", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fprintf(f, "\n");
+    fclose(f);
+}
+
+void LogW(const wchar_t* fmt, ...) {
+    wchar_t buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(buf, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    Log("%ls", buf);
+}
+
+std::wstring ExeDir() {
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring s(path);
+    size_t p = s.find_last_of(L"\\/");
+    return p == std::wstring::npos ? L"." : s.substr(0, p);
+}
+
+struct PawnHandle {
+    HANDLE h = nullptr;
+    bool Open(const std::vector<unsigned char>& blob) {
+        if (!p_pawnio_open) return false;
+        HRESULT hr = p_pawnio_open(&h);
+        if (FAILED(hr) || !h) { Log("pawnio_open failed hr=0x%08lX", (unsigned long)hr); h = nullptr; return false; }
+        hr = p_pawnio_load(h, blob.data(), blob.size());
+        if (FAILED(hr)) { Log("pawnio_load failed hr=0x%08lX", (unsigned long)hr); CloseHandle(h); h = nullptr; return false; }
+        return true;
+    }
+    void Close() {
+        if (h && p_pawnio_close) p_pawnio_close(h);
+        h = nullptr;
+    }
+    HRESULT Exec(const char* fn, const ULONG64* in, SIZE_T inN, ULONG64* out, SIZE_T outN, SIZE_T* retN = nullptr) const {
+        if (!h || !p_pawnio_execute) return E_FAIL;
+        SIZE_T localRet = 0;
+        HRESULT hr = p_pawnio_execute(h, fn, in, inN, out, outN, &localRet);
+        if (retN) *retN = localRet;
+        return hr;
+    }
+};
+
+bool LoadFileBytes(const std::wstring& path, std::vector<unsigned char>& out) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 4 * 1024 * 1024) { CloseHandle(f); return false; }
+    out.resize((size_t)sz.QuadPart);
+    DWORD read = 0;
+    BOOL ok = ReadFile(f, out.data(), (DWORD)out.size(), &read, nullptr);
+    CloseHandle(f);
+    return ok && read == out.size();
+}
+
+// ---- Mutex helpers (optional; LHM acquires these for SMN/LPC bus access)
+HANDLE g_pciMutex = nullptr;
+HANDLE g_lpcMutex = nullptr;
+
+HANDLE OpenNamedMutex(const wchar_t* name) {
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, name);
+    if (!h) {
+        std::wstring g = std::wstring(L"Global\\") + name;
+        h = OpenMutexW(SYNCHRONIZE, FALSE, g.c_str());
+    }
+    return h;
+}
+
+struct ScopedLock {
+    HANDLE h = nullptr;
+    explicit ScopedLock(HANDLE m) : h(m) {
+        if (h) WaitForSingleObject(h, 100);
+    }
+    ~ScopedLock() { if (h) ReleaseMutex(h); }
+};
+
+// ---- Sensor state
+bool g_pawnReady = false;
+PawnHandle g_amd;
+PawnHandle g_lpc;
+
+// AMD RAPL
+double g_energyUnit = 0.0;
+bool g_haveEnergyUnit = false;
+uint32_t g_lastEnergy = 0;
+ULONGLONG g_lastEnergyTick = 0;
+bool g_haveLastEnergy = false;
+
+// Super I/O
+bool g_sioReady = false;
+int g_sioIndexPort = 0;
+int g_sioDataPort = 0;
+uint8_t g_sioChipId = 0;
+uint8_t g_sioChipRev = 0;
+uint16_t g_sioBase = 0;
+int g_cpuFanIndex = 1;
+int g_lastFanIndex = -1;
+
+struct Consts {
+    static const uint32_t kMsrPwrUnit = 0xC0010299;
+    static const uint32_t kMsrPkgEnergy = 0xC001029B;
+    static const uint32_t kSmnCurTmp = 0x00059800;
+};
+
+bool InitAmd() {
+    std::vector<unsigned char> blob;
+    if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\AMDFamily17.bin", blob)) {
+        Log("AMDFamily17.bin not found");
+        return false;
+    }
+    if (!g_amd.Open(blob)) return false;
+    g_haveEnergyUnit = false;
+    g_haveLastEnergy = false;
+    ULONG64 in[1] = {Consts::kMsrPwrUnit};
+    ULONG64 out[1] = {};
+    HRESULT hr = g_amd.Exec("ioctl_read_msr", in, 1, out, 1);
+    if (SUCCEEDED(hr)) {
+        uint32_t eax = (uint32_t)(out[0] & 0xFFFFFFFFULL);
+        int esu = (int)((eax >> 8) & 0x1F);
+        g_energyUnit = std::pow(0.5, esu);
+        g_haveEnergyUnit = true;
+        Log("AMD power unit loaded (ESU=%d, unit=%g J)", esu, g_energyUnit);
+    } else {
+        Log("AMD PWR_UNIT MSR read failed hr=0x%08lX", (unsigned long)hr);
+    }
+    // Test SMN read
+    ULONG64 smnIn[1] = {Consts::kSmnCurTmp};
+    ULONG64 smnOut[1] = {};
+    hr = g_amd.Exec("ioctl_read_smn", smnIn, 1, smnOut, 1);
+    Log("AMD SMN temp read hr=0x%08lX raw=0x%08llX", (unsigned long)hr, (unsigned long long)smnOut[0]);
+    return SUCCEEDED(hr);
+}
+
+bool SioConfigIn() {
+    ULONG64 in[2] = {0x4E, 0x87};
+    HRESULT hr1 = g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+    HRESULT hr2 = g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+    return SUCCEEDED(hr1) && SUCCEEDED(hr2);
+}
+
+bool InitSuperIo() {
+    std::vector<unsigned char> blob;
+    if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\LpcIO.bin", blob)) {
+        Log("LpcIO.bin not found");
+        return false;
+    }
+    if (!g_lpc.Open(blob)) return false;
+    g_sioReady = false;
+    g_lpcMutex = OpenNamedMutex(L"Access_ISABUS.HTP.Method");
+    {
+        ScopedLock lock(g_lpcMutex);
+        ULONG64 in[2];
+        ULONG64 out[2];
+        in[0] = 1; // slot 1 = 0x4E/0x4F on this board
+        g_lpc.Exec("ioctl_select_slot", in, 1, nullptr, 0);
+        if (!SioConfigIn()) {
+            Log("LpcIO: enter config failed");
+            return false;
+        }
+        in[0] = 0x20;
+        if (FAILED(g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1))) { Log("LpcIO: chip id read failed"); return false; }
+        g_sioChipId = (uint8_t)out[0];
+        in[0] = 0x21;
+        g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1);
+        g_sioChipRev = (uint8_t)out[0];
+        Log("Nuvoton chip id=0x%02X rev=0x%02X", g_sioChipId, g_sioChipRev);
+        bool supported = (g_sioChipId == 0xD4) || (g_sioChipId == 0xD3) || (g_sioChipId == 0xD8) || (g_sioChipId == 0xD5);
+        if (!supported) {
+            Log("Nuvoton chip id 0x%02X not supported for fan reading", g_sioChipId);
+            in[0] = 0x4E; in[1] = 0xAA;
+            g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+            return false;
+        }
+        // Select hardware monitor logical device 0x0B
+        in[0] = 0x07; in[1] = 0x0B;
+        g_lpc.Exec("ioctl_superio_outb", in, 2, nullptr, 0);
+        in[0] = 0x60;
+        if (FAILED(g_lpc.Exec("ioctl_superio_inw", in, 1, out, 1))) { Log("LpcIO: base read failed"); return false; }
+        g_sioBase = (uint16_t)(out[0] & 0xFFFF);
+        Log("Nuvoton HM base=0x%04X", g_sioBase);
+        HRESULT hrb = g_lpc.Exec("ioctl_find_bars", nullptr, 0, nullptr, 0);
+        Log("LpcIO find_bars hr=0x%08lX", (unsigned long)hrb);
+        in[0] = 0x4E; in[1] = 0xAA;
+        g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+        if (g_sioBase < 0x100 || FAILED(hrb)) return false;
+        g_sioIndexPort = g_sioBase + 5;
+        g_sioDataPort = g_sioBase + 6;
+        g_sioReady = true;
+        Log("Super I/O fan reader ready (index=0x%04X data=0x%04X)", g_sioIndexPort, g_sioDataPort);
+    }
+    return g_sioReady;
+}
+
+int ReadFanRpm(int* outIndex) {
+    if (!g_sioReady) return -1;
+    int rpms[7] = {};
+    static const int kFanRegs[7] = {0xB0, 0xB2, 0xB4, 0xB6, 0xB8, 0xBA, 0xCC};
+    ScopedLock lock(g_lpcMutex);
+    ULONG64 in[2];
+    ULONG64 out[1];
+    // bank 4
+    in[0] = (ULONG64)g_sioIndexPort; in[1] = 0x4E;
+    if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) return -1;
+    in[1] = 4;
+    g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+    bool anyOk = false;
+    for (int i = 0; i < 7; ++i) {
+        in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)kFanRegs[i];
+        if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
+        in[0] = (ULONG64)g_sioDataPort;
+        if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
+        uint32_t hi = (uint32_t)out[0];
+        in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)(kFanRegs[i] + 1);
+        if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
+        in[0] = (ULONG64)g_sioDataPort;
+        if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
+        uint32_t lo = (uint32_t)out[0];
+        anyOk = true;
+        int count = (int)(((hi << 5) | (lo & 0x1F)) & 0x1FFF);
+        if (count >= 0x15 && count < 0x1FFF) rpms[i] = (int)(1.35e6 / count + 0.5);
+    }
+    if (!anyOk) return -1;
+    int chosen = -1;
+    if (rpms[g_cpuFanIndex] > 0) chosen = g_cpuFanIndex;
+    else {
+        for (int i = 0; i < 7; ++i) {
+            if (rpms[i] > 0) { chosen = i; break; }
+        }
+    }
+    static bool firstLog = true;
+    if (firstLog) {
+        firstLog = false;
+        Log("Fans RPM: %d %d %d %d %d %d %d (chosen index %d)", rpms[0], rpms[1], rpms[2], rpms[3], rpms[4], rpms[5], rpms[6], chosen);
+    }
+    if (outIndex) *outIndex = chosen;
+    return chosen >= 0 ? rpms[chosen] : 0;
+}
+
+void Publish(uint32_t flags, float temp, float tempLimit, float power, float fan, int fanIndex) {
+    if (!g_shm) return;
+    LONG seq = g_shm->seq;
+    InterlockedIncrement(&g_shm->seq); // odd = writing
+    MemoryBarrier();
+    g_shm->magic = kShmMagic;
+    g_shm->version = kShmVersion;
+    g_shm->flags = flags;
+    g_shm->cpuTemp = temp;
+    g_shm->cpuTempLimit = tempLimit;
+    g_shm->cpuPower = power;
+    g_shm->cpuFanRpm = fan;
+    g_shm->fanIndex = (uint32_t)(fanIndex < 0 ? 0xFFFFFFFFu : (uint32_t)fanIndex);
+    g_shm->updatedTickMs = GetTickCount64();
+    MemoryBarrier();
+    InterlockedIncrement(&g_shm->seq); // even = stable
+    (void)seq;
+}
+
+bool InitPawnIo() {
+    if (!g_pawnioLib) {
+        g_pawnioLib = LoadLibraryW(L"C:\\Program Files\\PawnIO\\PawnIOLib.dll");
+        if (!g_pawnioLib) g_pawnioLib = LoadLibraryW(L"PawnIOLib.dll");
+        if (!g_pawnioLib) { Log("PawnIOLib.dll not found (PawnIO not installed?)"); return false; }
+        p_pawnio_open = (pawnio_open_t)GetProcAddress(g_pawnioLib, "pawnio_open");
+        p_pawnio_load = (pawnio_load_t)GetProcAddress(g_pawnioLib, "pawnio_load");
+        p_pawnio_execute = (pawnio_execute_t)GetProcAddress(g_pawnioLib, "pawnio_execute");
+        p_pawnio_close = (pawnio_close_t)GetProcAddress(g_pawnioLib, "pawnio_close");
+        if (!p_pawnio_open || !p_pawnio_load || !p_pawnio_execute || !p_pawnio_close) {
+            Log("PawnIOLib exports missing");
+            return false;
+        }
+    }
+    g_pciMutex = OpenNamedMutex(L"Access_PCI");
+    bool amdOk = InitAmd();
+    bool lpcOk = InitSuperIo();
+    g_pawnReady = amdOk || lpcOk;
+    Log("PawnIO init: amd=%d lpc=%d", amdOk ? 1 : 0, lpcOk ? 1 : 0);
+    return g_pawnReady;
+}
+
+void PollOnce() {
+    uint32_t flags = 0;
+    float temp = 0, tempLimit = 90.0f, power = 0, fan = 0;
+    int fanIdx = -1;
+
+    if (g_amd.h) {
+        ScopedLock lock(g_pciMutex);
+        ULONG64 in[1] = {Consts::kSmnCurTmp};
+        ULONG64 out[1] = {};
+        if (SUCCEEDED(g_amd.Exec("ioctl_read_smn", in, 1, out, 1))) {
+            uint32_t raw = (uint32_t)out[0];
+            bool offsetFlag = (raw & 0x80000u) != 0 || (raw & 0x30000u) == 0x30000u;
+            double t = ((raw >> 21) * 125) * 0.001;
+            if (offsetFlag) t -= 49.0;
+            if (t > 5.0 && t < 125.0) { flags |= kFlagTemp; temp = (float)t; }
+        }
+        if (g_haveEnergyUnit) {
+            ULONG64 eIn[1] = {Consts::kMsrPkgEnergy};
+            ULONG64 eOut[1] = {};
+            if (SUCCEEDED(g_amd.Exec("ioctl_read_msr", eIn, 1, eOut, 1))) {
+                uint32_t cur = (uint32_t)(eOut[0] & 0xFFFFFFFFULL);
+                ULONGLONG now = GetTickCount64();
+                if (g_haveLastEnergy && now > g_lastEnergyTick) {
+                    uint32_t delta = cur >= g_lastEnergy ? (cur - g_lastEnergy) : (0xFFFFFFFFu - g_lastEnergy + cur);
+                    double dt = (double)(now - g_lastEnergyTick) / 1000.0;
+                    double w = g_energyUnit * (double)delta / dt;
+                    if (w >= 0.0 && w < 800.0) { flags |= kFlagPower; power = (float)w; }
+                }
+                g_lastEnergy = cur;
+                g_lastEnergyTick = now;
+                g_haveLastEnergy = true;
+            }
+        }
+    }
+    if (g_sioReady) {
+        int idx = -1;
+        int rpm = ReadFanRpm(&idx);
+        if (rpm >= 0) {
+            flags |= kFlagFan;
+            fan = (float)rpm;
+            fanIdx = idx;
+        }
+    }
+    Publish(flags, temp, tempLimit, power, fan, fanIdx);
+}
+
+DWORD WINAPI WorkerProc(LPVOID) {
+    Log("Worker started");
+    int tick = 0;
+    while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
+        if (!g_pawnReady) {
+            if (!InitPawnIo()) {
+                if (WaitForSingleObject(g_stopEvent, 5000) == WAIT_OBJECT_0) break;
+                continue;
+            }
+        }
+        PollOnce();
+        if ((tick % 30) == 0 && g_shm) {
+            Log("State: flags=0x%X temp=%.1fC power=%.1fW fan=%.0fRPM(idx=%u)", g_shm->flags, g_shm->cpuTemp, g_shm->cpuPower, g_shm->cpuFanRpm, g_shm->fanIndex);
+        }
+        tick++;
+        if (WaitForSingleObject(g_stopEvent, 1000) == WAIT_OBJECT_0) break;
+    }
+    Log("Worker stopped");
+    return 0;
+}
+
+bool CreateSharedMemory() {
+    SECURITY_DESCRIPTOR* sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;AU)", SDDL_REVISION_1, (PSECURITY_DESCRIPTOR*)&sd, nullptr)) {
+        Log("ConvertStringSecurityDescriptor failed err=%lu", GetLastError());
+        return false;
+    }
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    sa.bInheritHandle = FALSE;
+    g_shmHandle = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(SharedSensors), kShmName);
+    LocalFree(sd);
+    if (!g_shmHandle) {
+        Log("CreateFileMapping failed err=%lu", GetLastError());
+        return false;
+    }
+    g_shm = (SharedSensors*)MapViewOfFile(g_shmHandle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedSensors));
+    if (!g_shm) {
+        Log("MapViewOfFile failed err=%lu", GetLastError());
+        return false;
+    }
+    ZeroMemory(g_shm, sizeof(SharedSensors));
+    g_shm->magic = kShmMagic;
+    g_shm->version = kShmVersion;
+    return true;
+}
+
+void WINAPI ServiceCtrlHandler(DWORD control) {
+    switch (control) {
+        case SERVICE_CONTROL_STOP:
+        case SERVICE_CONTROL_SHUTDOWN:
+            g_status.dwCurrentState = SERVICE_STOP_PENDING;
+            SetServiceStatus(g_statusHandle, &g_status);
+            if (g_stopEvent) SetEvent(g_stopEvent);
+            break;
+        case SERVICE_CONTROL_INTERROGATE:
+        default:
+            SetServiceStatus(g_statusHandle, &g_status);
+            break;
+    }
+}
+
+void WINAPI ServiceMain(DWORD, LPWSTR*) {
+    g_statusHandle = RegisterServiceCtrlHandlerW(kServiceName, ServiceCtrlHandler);
+    if (!g_statusHandle) return;
+    ZeroMemory(&g_status, sizeof(g_status));
+    g_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+    g_status.dwCurrentState = SERVICE_START_PENDING;
+    g_status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
+    SetServiceStatus(g_statusHandle, &g_status);
+
+    CreateDirectoryW(L"C:\\ProgramData\\TaskbarSysMon", nullptr);
+    g_exeDir[0] = 0;
+    GetModuleFileNameW(nullptr, g_exeDir, MAX_PATH);
+    {
+        wchar_t* slash = wcsrchr(g_exeDir, L'\\');
+        if (slash) *slash = 0;
+    }
+    Log("Service starting (dir=%ls)", g_exeDir);
+
+    if (!CreateSharedMemory()) {
+        Log("Shared memory creation failed; stopping");
+        g_status.dwCurrentState = SERVICE_STOPPED;
+        g_status.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR;
+        g_status.dwServiceSpecificExitCode = 1;
+        SetServiceStatus(g_statusHandle, &g_status);
+        return;
+    }
+    g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_status.dwCurrentState = SERVICE_RUNNING;
+    SetServiceStatus(g_statusHandle, &g_status);
+
+    g_workerThread = CreateThread(nullptr, 0, WorkerProc, nullptr, 0, nullptr);
+    if (g_workerThread) WaitForSingleObject(g_workerThread, INFINITE);
+    if (g_workerThread) CloseHandle(g_workerThread);
+    g_workerThread = nullptr;
+
+    if (g_amd.h) g_amd.Close();
+    if (g_lpc.h) g_lpc.Close();
+    if (g_shm) UnmapViewOfFile(g_shm);
+    if (g_shmHandle) CloseHandle(g_shmHandle);
+    if (g_stopEvent) CloseHandle(g_stopEvent);
+    Log("Service stopped");
+
+    g_status.dwCurrentState = SERVICE_STOPPED;
+    g_status.dwWin32ExitCode = 0;
+    SetServiceStatus(g_statusHandle, &g_status);
+}
+
+} // namespace
+
+int wmain() {
+    SERVICE_TABLE_ENTRYW table[] = {
+        {const_cast<LPWSTR>(kServiceName), ServiceMain},
+        {nullptr, nullptr}
+    };
+    if (!StartServiceCtrlDispatcherW(table)) {
+        // Launched from a console: keep it simple for manual debugging.
+        CreateDirectoryW(L"C:\\ProgramData\\TaskbarSysMon", nullptr);
+        g_exeDir[0] = 0;
+        GetModuleFileNameW(nullptr, g_exeDir, MAX_PATH);
+        wchar_t* slash = wcsrchr(g_exeDir, L'\\');
+        if (slash) *slash = 0;
+        Log("Run standalone (not via SCM)");
+        if (!CreateSharedMemory()) return 1;
+        g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        WorkerProc(nullptr);
+        return 0;
+    }
+    return 0;
+}

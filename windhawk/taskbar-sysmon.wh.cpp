@@ -1477,6 +1477,81 @@ HINSTANCE GetCurrentModuleHandle() {
     return hInst;
 }
 
+struct SharedSensorsV1 {
+    volatile LONG seq;
+    uint32_t magic;
+    uint32_t version;
+    uint32_t flags;
+    float cpuTemp;
+    float cpuTempLimit;
+    float cpuPower;
+    float cpuFanRpm;
+    uint32_t fanIndex;
+    uint32_t reserved;
+    uint64_t updatedTickMs;
+};
+
+// Reads CPU temperature / power / fan RPM published by TaskbarSysMonSvc (elevated,
+// via PawnIO). Returns silently if the service or shared memory is unavailable.
+void ApplyExternalSensors(DeviceMetrics& cpu) {
+    static HANDLE hMap = nullptr;
+    static const SharedSensorsV1* view = nullptr;
+    static DWORD lastTry = 0;
+    if (!view) {
+        DWORD now = GetTickCount();
+        if (lastTry == 0 || (now - lastTry) > 2000) {
+            lastTry = now;
+            HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\TaskbarSysMonSensors_v1");
+            if (h) {
+                void* p = MapViewOfFile(h, FILE_MAP_READ, 0, 0, sizeof(SharedSensorsV1));
+                if (p) {
+                    view = static_cast<const SharedSensorsV1*>(p);
+                    hMap = h;
+                } else {
+                    CloseHandle(h);
+                }
+            }
+        }
+    }
+    if (!view) return;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        LONG s1 = view->seq;
+        if (s1 & 1) continue;
+        uint32_t magic = view->magic, ver = view->version, flags = view->flags;
+        float temp = view->cpuTemp, limit = view->cpuTempLimit, power = view->cpuPower, fan = view->cpuFanRpm;
+        uint64_t tick = view->updatedTickMs;
+        MemoryBarrier();
+        LONG s2 = view->seq;
+        if (s1 != s2 || magic != 0x54534D31u || ver != 1) continue;
+        if (GetTickCount64() > tick + 3000) {
+            // Service restarted or stopped: drop the old section so we can reopen it.
+            UnmapViewOfFile(view);
+            CloseHandle(hMap);
+            view = nullptr;
+            hMap = nullptr;
+            lastTry = 0;
+            return;
+        }
+        if (flags & 1u) {
+            cpu.hasTemp = true;
+            cpu.temp = temp;
+            cpu.tempLimit = (limit > 20.0f && limit < 125.0f) ? limit : 90.0;
+            cpu.tempLimitKnown = true;
+        }
+        if (flags & 2u) {
+            cpu.hasPower = true;
+            cpu.power = power;
+            cpu.powerLimitKnown = false;
+        }
+        if (flags & 4u) {
+            cpu.hasFan = true;
+            cpu.fan = fan;
+            cpu.fanIsPercent = false;
+        }
+        return;
+    }
+}
+
 void HideIfVisible(HWND hwnd) {
     if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
 }
@@ -1516,8 +1591,11 @@ void TickWidget(HWND hwnd) {
 
     RenderData rd;
     rd.cfg = cfg;
-    rd.cpu = g_sensors->Cpu();
-    rd.gpu = g_sensors->Gpu();
+    DeviceMetrics cpu = g_sensors->Cpu();
+    DeviceMetrics gpu = g_sensors->Gpu();
+    ApplyExternalSensors(cpu);
+    rd.cpu = cpu;
+    rd.gpu = gpu;
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
     {

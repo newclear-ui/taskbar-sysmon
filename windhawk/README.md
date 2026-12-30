@@ -26,6 +26,8 @@ Windows 11 작업표시줄 안에 CPU/GPU 캡슐을 표시하는 Windhawk 모드
 - Windows 11 x64
 - [Windhawk](https://windhawk.net/) 1.7.x 설치 (서비스 실행 중)
 - 설치/재설치 시 관리자 권한 (ProgramData + HKLM 레지스트리 + Windhawk 서비스 재시작)
+- **CPU 온도·전력·팬 RPM**을 보려면 `../service/install-service.ps1`로 TaskbarSysMonSvc + PawnIO 설치
+  (미설치 시 Core Temp 공유메모리 폴백, 팬은 `—`)
 
 ## 설치 (관리자 PowerShell)
 
@@ -100,6 +102,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\windhawk\install.ps1
 - ⚠️ 아직 작업표시줄 XAML 레이아웃 항목이 아니라 같은 밴드의 창 — 작업표시줄 아이콘이 극단적으로 많아지면
   슬롯이 좁아져 캡슐이 작아짐 (겹치지는 않음). 추후 XAML 주입 방식으로 개선 여지.
 - ⚠️ 클릭 통과 — 캡슐 우클릭 메뉴 없음. 설정은 Windhawk 모드 설정/레지스트리로 변경
-- ⚠️ CPU 온도·전력은 Core Temp 공유메모리가 있을 때만 표시, CPU 팬은 `—` (센서 드라이버 미구현)
+- ⚠️ CPU 온도·패키지 전력·팬 RPM은 `TaskbarSysMonSvc`(PawnIO)에서 수신 — AMD Ryzen + Nuvoton NCT679x 기준.
+  서비스가 없으면 Core Temp 공유메모리로 폴백하고 CPU 팬은 `—`
 - ⚠️ NVIDIA NVML만 구현, AMD/Intel GPU는 목록만 표시(값 `—`)
 - ⚠️ Windhawk / Windows 업데이트에 따라 `CreateWindowInBand` 밴드 동작이 바뀔 수 있음

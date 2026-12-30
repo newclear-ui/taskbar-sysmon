@@ -6,9 +6,10 @@ Windows 11 작업표시줄 안에 CPU·GPU 모니터 캡슐을 표시하는 경�
 
 ## 현재 상태 — Windhawk 모드 v0.1.0 (동작 확인)
 
-- 모드 소스: [`windhawk/taskbar-sysmon.wh.cpp`](windhawk/taskbar-sysmon.wh.cpp)
-- 설치 방법: [`windhawk/README.md`](windhawk/README.md) · [`windhawk/install.ps1`](windhawk/install.ps1) (관리자 권한)
-- 요구 사항: Windows 11 x64 + [Windhawk](https://windhawk.net/) 1.7.x
+- Windhawk 모드 소스: [`windhawk/taskbar-sysmon.wh.cpp`](windhawk/taskbar-sysmon.wh.cpp)
+- PawnIO 센서 서비스: [`service/`](service/README.md) (`service/install-service.ps1`)
+- 설치 방법: [`windhawk/README.md`](windhawk/README.md) · [`service/README.md`](service/README.md)
+- 요구 사항: Windows 11 x64 + [Windhawk](https://windhawk.net/) 1.7.x + [PawnIO](https://pawnio.eu/) (서비스 설치 스크립트가 자동 설치)
 
 실제 실행 화면 (Windhawk 모드, 2560×1440 125%):
 
@@ -36,15 +37,19 @@ Windows 11 작업표시줄 안에 CPU·GPU 모니터 캡슐을 표시하는 경�
 - **다이내믹 색상** — 온도(TjMax·GPU 한계 대비), 사용률, 전력(한계 대비) 민트→앰버→오렌지→레드. 클럭·팬 중립
 - **다중 GPU** — DXGI + NVML 목록, `gpuIndex` 설정으로 표시할 GPU 1개 선택 (선택 GPU만 폴링, 2개 이상이면 `GPU1`/`GPU2`)
 - **클릭 통과** — 작업표시줄 클릭을 방해하지 않음. 설정은 Windhawk 모드 설정/레지스트리에서 변경
-- **센서** — CPU 사용률(`GetSystemTimes`), CPU 온도·전력은 Core Temp 공유메모리, CPU 클럭(Core Temp 또는 PDH),
-  GPU(NVIDIA NVML) 온도·사용률·클럭·전력·팬%
+- **센서**
+  - **CPU 온도·패키지 전력·팬 RPM** — `TaskbarSysMonSvc`(관리자 서비스) + **PawnIO**:
+    `AMDFamily17`(SMN 온도, RAPL 전력), `LpcIO`(Nuvoton NCT6797D 팬 tach) → 공유 메모리로 모드에 전달.
+    **Core Temp 없이도 동작** (Core Temp는 보조 폴백으로만 사용)
+  - CPU 사용률(`GetSystemTimes`), CPU 클럭(Core Temp 있으면 실측 주파수, 없으면 PDH)
+  - GPU(NVIDIA NVML) 온도·사용률·클럭·전력·팬%
 - **저부하** — 1초 주기, 값 변경 시에만 다시 그림, 외부 프로세스 호출 없음
 
 ### 현재 제한 / 다음 단계
 
 - 아직 작업표시줄 **XAML 레이아웃 항목**이 아니라 같은 DWM 밴드의 창 — 아이콘이 극단적으로 많아지면 캡슐이 작아짐(겹치지는 않음)
-- CPU 온도·전력은 Core Temp가 실행 중일 때만 읽힘. Core Temp 없이 읽으려면 서명 센서 드라이버(PawnIO 등) 필요 — 미구현
-- CPU 팬 속도 `—` (Super I/O 드라이버 필요), AMD/Intel GPU 센서 `—` (ADL/IGCL 백엔드 미구현)
+- CPU 온도·전력·팬은 AMD Ryzen + Nuvoton NCT679x Super I/O 기준 구현 (Intel CPU·노트북 EC는 미지원 → Core Temp/`—` 폴백)
+- AMD/Intel GPU 센서 `—` (ADL/IGCL 백엔드 미구현)
 - 캡슐 우클릭 메뉴 없음(클릭 통과). 설정은 Windhawk 모드 설정에서 변경
 - Windhawk / Windows 업데이트에 따라 `CreateWindowInBand` 동작이 바뀔 수 있음
 
@@ -62,6 +67,7 @@ Start 버튼 클릭 시 z-order 문제와 작업표시줄 아이콘과의 겹침
 
 ## License
 
-- Windhawk 모드(`windhawk/`): MIT (단, "mods as tools" 패턴과 `CreateWindowInBand` 사용은 MIT 라이선스
-  `net-speed-taskbar` 모드 기반 — `windhawk/README.md` 참고)
+- Windhawk 모드(`windhawk/`), PawnIO 센서 서비스(`service/`): MIT
+- `service/modules/AMDFamily17.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` 포함)
+- PawnIO 드라이버: GPL-2.0 (공식 설치본을 스크립트가 내려받아 설치, 저장소에 미포함)
 - 레거시 `src/`: 미정
