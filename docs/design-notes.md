@@ -62,12 +62,25 @@
   `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)` 로 다시 올림 (시작 메뉴·작업표시줄 재활성화 대응)
 - **마우스**: 캡슐은 고정(드래그 없음). 좌클릭은 무반응, 우클릭만 메뉴. 메뉴가 열린 동안은 z-order 재조정을 멈춤
 
-## 6. 구현 현황 (v0.1.0)
+## 6. 구현 현황 (2026-12-30)
 
-- 완료: Win32 캡슐 렌더링(GDI+ 레이어드 창), 1줄/2줄, 좌우 배치·드래그, 표시 항목 on/off,
-  다이내믹 색상, 다중 GPU 목록/선택(NVML), 트레이 메뉴, 설정 저장, 시작프로그램 토글
+### 현재: Windhawk 모드 v0.1.0 (`windhawk/taskbar-sysmon.wh.cpp`)
+
+- 공식 Win32 API로는 Windows 11 작업표시줄 내부에 인라인 위젯을 넣을 수 없음이 확인되어
+  (DeskBand는 Win11에서 미지원, 작업표시줄은 Explorer XAML 전용 영역) **Windhawk 모드**로 전환.
+- 구조: Windhawk `mods as tools` 패턴으로 격리된 `explorer.exe -tool-mod "taskbar-sysmon"` 도우미 프로세스를 띄우고,
+  `CreateWindowInBand(..., ZBID_IMMERSIVE_NOTIFICATION)`로 작업표시줄과 같은 DWM 밴드에 레이어드 캡슐 창을 배치.
+  실제 Explorer 셸 프로세스는 건드리지 않으며, Start 버튼 클릭·작업표시줄 재활성화에도 사라지지 않음(실기 확인).
+- 작업표시줄 슬롯(날씨 위젯~Start / 앱 그룹~트레이) 자동 배치·자동 축소, 1/2줄, 표시 항목 on/off,
+  다이내믹 색상, 다중 GPU(gpuIndex) 지원. 클릭 통과(설정은 Windhawk 모드 설정/레지스트리).
+- 구현: `windhawk/taskbar-sysmon.wh.cpp`, 설치 스크립트 `windhawk/install.ps1`, 설명 `windhawk/README.md`.
+- 제약: 아직 XAML 레이아웃 항목이 아닌 같은 밴드의 창(아이콘이 극단적으로 많으면 캡슐 축소),
+  CPU 온도·전력은 Core Temp 공유메모리 의존, CPU 팬/AMD·Intel GPU 센서 미구현.
+
+### 레거시: 단독 Win32 오버레이 (`src/`)
+
+- 초기 구현. Start 버튼 클릭 시 z-order 경쟁·작업표시줄 아이콘과 겹침 한계로 Windhawk 모드로 대체.
 - 미구현 / 후속:
-  - 서명 커널 드라이버(독립 CPU 온도·전력·CPU 팬, Core Temp 없이 동작)
-  - 설치 프로그램(Inno Setup) + 코드 서명 + 포터블 zip
-  - AMD ADL/ADLX · Intel IGCL 백엔드, PDH GPU 엔진 카운터
-  - 클릭 상세 보기, 임계값 수동 설정 UI, 전체 화면 5초 완화
+  - 서명 커널 드라이버(독립 CPU 온도·전력·CPU 팬, Core Temp 없이 동작 — PawnIO 등 검토)
+  - AMD ADL/ADLX · Intel IGCL 백엔드
+  - Windhawk 모드의 작업표시줄 XAML 레이아웃 삽입(진짜 흐름 배치) 및 설치 프로그램/공유
