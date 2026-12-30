@@ -3,6 +3,9 @@ project(TaskbarSysMonV2 VERSION 0.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Statically link the MSVC C/C++ runtime so the binaries do not need the
+# Visual C++ Redistributable installed on the target machine.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(COMMON_DEFS UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000008)
 set(COMMON_OPTS /W3 /utf-8 /permissive-)

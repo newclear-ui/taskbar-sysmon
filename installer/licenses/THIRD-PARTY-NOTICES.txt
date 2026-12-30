@@ -1,0 +1,28 @@
+Taskbar SysMon - Third-Party Notices
+====================================
+
+Taskbar SysMon (native/, service/) is licensed under the MIT License.
+
+1) PawnIO / PawnIO Setup
+   Version: 2.2.0 (bundled unmodified PawnIO_setup.exe)
+   License: GNU General Public License v2.0 (GPL-2.0)
+   License text: PawnIO-GPL-2.0.txt
+   Copyright: namazso <admin@namazso.eu>
+   Source code:
+     https://github.com/namazso/PawnIO
+     https://github.com/namazso/PawnIO.Setup
+   The installer runs the bundled official PawnIO_setup.exe with
+   "-install -silent" when PawnIO is not already installed. The bundled
+   executable is not modified. Its complete source code is available
+   from the repositories above.
+
+2) PawnIO.Modules
+   Files: modules/AMDFamily17.bin, modules/LpcIO.bin
+   License: GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)
+   License text: modules/COPYING
+   Source code: https://github.com/namazso/PawnIO.Modules
+   The unmodified module files are loaded at runtime from the modules folder.
+
+3) Visual C++ runtime
+   Taskbar SysMon binaries statically link the MSVC runtime, so the
+   Visual C++ Redistributable does not need to be installed separately.

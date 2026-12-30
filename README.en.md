@@ -5,6 +5,19 @@
 A lightweight system monitor that shows CPU/GPU status inside the Windows 11 taskbar.
 It is rendered in the same DWM band as the taskbar, with a tray icon for Settings, About, and Exit.
 
+## Download
+
+Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/releases/latest).
+
+| File | Description |
+|---|---|
+| `TaskbarSysMon-Setup-0.1.0.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.0.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+
+- The Visual C++ Redistributable is not required (runtime is statically linked).
+- NVIDIA graphics driver is required for GPU status: <https://www.nvidia.com/drivers/>
+- PawnIO driver: <https://github.com/namazso/PawnIO.Setup>
+
 ## Features
 
 - **Taskbar-integrated display** — drawn directly on the taskbar surface without background or border; click-through
@@ -43,7 +56,7 @@ Settings and About windows:
 
 ![About window](docs/screenshots/native-v2-about-en.png)
 
-## Install
+## Build and install from source
 
 Requirements: Windows 11 x64, administrator privileges.
 
@@ -62,6 +75,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1
 `native\install-v2.ps1` copies files to `C:\Program Files\TaskbarSysMon\v2\`,
 registers logon autostart in `HKCU\...\Run`, and starts the agent.
 
+Release packages (installer and portable zip) are built with Inno Setup 6:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
+```
+
 ## Usage
 
 - **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
@@ -75,7 +94,8 @@ registers logon autostart in `HKCU\...\Run`, and starts the agent.
 
 - Windows 11 x64 only.
 - CPU temperature, power, and fan are read through the PawnIO sensor service. See [`service/README.md`](service/README.md) for supported environments.
-- If an NVIDIA GPU is present the GPU row is shown; otherwise it is hidden automatically.
+- If PawnIO is not installed, the installer and portable package automatically run the bundled official `PawnIO_setup.exe` 2.2.0. URL: <https://github.com/namazso/PawnIO.Setup>
+- If an NVIDIA GPU is present the GPU row is shown; otherwise it is hidden automatically. GPU status requires the NVIDIA graphics driver: <https://www.nvidia.com/drivers/>
 - Right-placement room making downloads `Taskbar.pdb` from the Microsoft symbol server on first run
   (or after Windows Update) and caches it in `%LOCALAPPDATA%\TaskbarSysMon\symbols`.
   (No user data is uploaded; if symbols cannot be resolved, the capsule is shown on the right only when space is available and otherwise falls back to the left.)
@@ -85,4 +105,4 @@ registers logon autostart in `HKCU\...\Run`, and starts the agent.
 
 - `native/`, `service/`: MIT
 - `service/modules/AMDFamily17.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
-- PawnIO driver: GPL-2.0 (installed by scripts using the official installer; not included in this repository)
+- PawnIO driver: GPL-2.0 (official `PawnIO_setup.exe` 2.2.0 bundled in the installer and portable package; source: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)

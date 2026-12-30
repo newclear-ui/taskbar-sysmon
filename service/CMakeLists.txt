@@ -3,6 +3,9 @@ project(TaskbarSysMonSvc VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Statically link the MSVC C/C++ runtime so the service does not need the
+# Visual C++ Redistributable installed on the target machine.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_executable(TaskbarSysMonSvc TaskbarSysMonSvc.cpp)
 

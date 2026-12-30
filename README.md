@@ -5,6 +5,19 @@
 Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.
 작업표시줄과 같은 DWM 밴드에 표시되며, 트레이 아이콘에서 설정·About·종료를 관리합니다.
 
+## 다운로드
+
+[GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/releases/latest)에서 내려받을 수 있습니다.
+
+| 파일 | 설명 |
+|---|---|
+| `TaskbarSysMon-Setup-0.1.0.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
+| `TaskbarSysMon-Portable-0.1.0.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
+
+- Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
+- NVIDIA GPU 상태 표시에는 NVIDIA 그래픽 드라이버가 필요합니다: <https://www.nvidia.com/drivers/>
+- PawnIO 드라이버: <https://github.com/namazso/PawnIO.Setup>
+
 ## 주요 기능
 
 - **작업표시줄 일체형 표시** — 배경·테두리 없이 작업표시줄 표면에 직접 표시, 클릭 통과
@@ -43,7 +56,7 @@ Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스�
 
 ![소개 창](docs/screenshots/native-v2-about.png)
 
-## 설치
+## 소스에서 빌드·설치
 
 요구 사항: Windows 11 x64, 관리자 권한.
 
@@ -62,6 +75,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1
 `native\install-v2.ps1`은 `C:\Program Files\TaskbarSysMon\v2\`에 파일을 복사하고,
 `HKCU\...\Run` 자동 시작 등록과 에이전트 실행까지 처리합니다.
 
+릴리스 패키지(설치 프로그램·포터블)는 Inno Setup 6로 빌드합니다:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
+```
+
 ## 사용
 
 - **트레이 아이콘 우클릭**: `설정...`, `소개...`, `위젯 다시 시작`, `종료`
@@ -75,7 +94,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1
 
 - Windows 11 x64 기준입니다.
 - CPU 온도·전력·팬은 PawnIO 센서 서비스로 읽습니다. 지원 환경은 [`service/README.md`](service/README.md)를 참고하세요.
-- NVIDIA GPU가 있으면 GPU 행을 표시하고, NVIDIA GPU가 없으면 GPU 행을 자동으로 숨깁니다.
+- PawnIO가 설치되어 있지 않으면 설치 프로그램/포터블에 포함된 공식 `PawnIO_setup.exe` 2.2.0을 자동 실행합니다. 주소: <https://github.com/namazso/PawnIO.Setup>
+- NVIDIA GPU가 있으면 GPU 행을 표시하고, NVIDIA GPU가 없으면 GPU 행을 자동으로 숨깁니다. GPU 상태 표시에는 NVIDIA 그래픽 드라이버가 필요합니다: <https://www.nvidia.com/drivers/>
 - 오른쪽 배치의 공간 확보 기능은 작업표시줄 XAML 제어를 위해 첫 실행(또는 Windows 업데이트 후)
   Microsoft 기호 서버에서 `Taskbar.pdb`를 내려받아 `%LOCALAPPDATA%\TaskbarSysMon\symbols`에 캐시합니다.
   (사용자 데이터는 전송하지 않으며, 기호를 구하지 못하면 공간이 충분할 때만 오른쪽에 표시하고 부족하면 왼쪽으로 폴백합니다.)
@@ -85,5 +105,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1
 
 - `native/`, `service/`: MIT
 - `service/modules/AMDFamily17.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` 포함)
-- PawnIO 드라이버: GPL-2.0 (공식 설치본을 스크립트가 내려받아 설치, 저장소에 미포함)
+- PawnIO 드라이버: GPL-2.0 (공식 `PawnIO_setup.exe` 2.2.0을 설치 프로그램·포터블에 포함, 소스: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 

@@ -849,7 +849,12 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
                 L"· TaskbarSysMonSvc + PawnIO — CPU 온도·전력·팬 RPM 센서\r\n"
                 L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
-                L"· PawnIO 드라이버 (GPL-2.0, 별도 설치)\r\n"
+                L"· PawnIO 드라이버 (GPL-2.0, 설치 프로그램에 포함)\r\n"
+                L"\r\n"
+                L"설치가 필요한 프로그램\r\n"
+                L"· PawnIO: https://github.com/namazso/PawnIO.Setup\r\n"
+                L"· NVIDIA 그래픽 드라이버: https://www.nvidia.com/drivers/\r\n"
+                L"  (NVIDIA GPU가 있을 때 GPU 상태 표시용)\r\n"
                 L"\r\n"
                 L"GitHub: https://github.com/newclear-ui/taskbar-sysmon",
                 L"Lightweight monitor that shows CPU/GPU status in the taskbar.\r\n"
@@ -860,13 +865,18 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
                 L"· TaskbarSysMonSvc + PawnIO — CPU temp, power, fan RPM sensors\r\n"
                 L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
-                L"· PawnIO driver (GPL-2.0, installed separately)\r\n"
+                L"· PawnIO driver (GPL-2.0, included in the installer)\r\n"
+                L"\r\n"
+                L"Programs you may need\r\n"
+                L"· PawnIO: https://github.com/namazso/PawnIO.Setup\r\n"
+                L"· NVIDIA graphics driver: https://www.nvidia.com/drivers/\r\n"
+                L"  (for GPU status on NVIDIA GPUs)\r\n"
                 L"\r\n"
                 L"GitHub: https://github.com/newclear-ui/taskbar-sysmon");
-            MakeCtrl(hwnd, 0, L"STATIC", body, SS_LEFT, 20, 88, 400, 204, 0, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"GitHub 열기", L"Open GitHub"), BS_PUSHBUTTON | WS_TABSTOP, 24, 312, 96, 28,
+            MakeCtrl(hwnd, 0, L"STATIC", body, SS_LEFT, 20, 88, 400, 316, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"GitHub 열기", L"Open GitHub"), BS_PUSHBUTTON | WS_TABSTOP, 24, 424, 96, 28,
                      IDC_ABOUT_GITHUB, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"닫기", L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, 352, 312, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"닫기", L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, 352, 424, 64, 28,
                      IDC_ABOUT_CLOSE, f);
             return 0;
         }
@@ -961,7 +971,7 @@ void OpenAboutWindow() {
     }
     LoadLanguage();
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kAboutWndClass, T(L"Taskbar SysMon 소개", L"About Taskbar SysMon"), 440, 360, g_hTrayWnd);
+    HWND h = CreateFixedWindow(kAboutWndClass, T(L"Taskbar SysMon 소개", L"About Taskbar SysMon"), 440, 472, g_hTrayWnd);
     if (!h) {
         Log(L"about window creation failed gle=%lu", GetLastError());
         return;
