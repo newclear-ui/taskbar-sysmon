@@ -72,6 +72,7 @@
   `CreateWindowInBand(..., ZBID_IMMERSIVE_NOTIFICATION)`로 작업표시줄과 같은 DWM 밴드에 레이어드 캡슐 창을 배치.
   실제 Explorer 셸 프로세스는 건드리지 않으며, Start 버튼 클릭·작업표시줄 재활성화에도 사라지지 않음(실기 확인).
 - 작업표시줄 슬롯(날씨 위젯~Start / 앱 그룹~트레이) 자동 배치·자동 축소, 1/2줄, 표시 항목 on/off,
+  항목 순서(`itemOrder`), 좁을 때 후순위 항목을 한 셀에 순환 표시(`minVisible` 기본 2, `rotateSeconds`),
   다이내믹 색상, 다중 GPU(gpuIndex) 지원. 클릭 통과(설정은 Windhawk 모드 설정/레지스트리).
 - 구현: `windhawk/taskbar-sysmon.wh.cpp`, 설치 스크립트 `windhawk/install.ps1`, 설명 `windhawk/README.md`.
 - 제약: 아직 XAML 레이아웃 항목이 아닌 같은 밴드의 창(아이콘이 극단적으로 많으면 캡슐 축소),

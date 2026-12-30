@@ -51,24 +51,28 @@ $clangArgs = @(
     '-Wno-unneeded-internal-declaration', '-Wno-deprecated-declarations',
     '-DWINVER=0x0A00', '-D_WIN32_WINNT=0x0A00', '-D_WIN32_IE=0x0A00', '-DNTDDI_VERSION=0x0A000008',
     '-D__USE_MINGW_ANSI_STDIO=0', '-DWH_MOD',
-    "-DWH_MOD_ID=L`"$modId`"", "-DWH_MOD_VERSION=L`"$version`"", '-DWH_WINDHAWK_VERSION=0x01070300',
+    ('-DWH_MOD_ID=L\"' + $modId + '\"'), ('-DWH_MOD_VERSION=L\"' + $version + '\"'), '-DWH_WINDHAWK_VERSION=0x01070300',
     "-I$incDir", $windhawkLib,
-    '-x', 'c++', '-', '-include', 'windhawk_api.h',
+    '-include', 'windhawk_api.h',
     '-target', 'x86_64-w64-mingw32', '-Wl,--export-all-symbols',
     '-lgdiplus', '-lpdh', '-lole32', '-loleaut32', '-luiautomationcore', '-ldxgi',
     '-luser32', '-lgdi32', '-lshell32', '-ladvapi32',
     '-o', $tempDll
 )
 
+$tempSrc = Join-Path $env:TEMP "$modId-build.cpp"
+[IO.File]::WriteAllText($tempSrc, $sourceText, (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Host "Compiling $modId $version ..."
-$sourceText | & $clang @clangArgs
+& $clang @clangArgs $tempSrc
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $tempDll)) { throw "Compile failed (exit $LASTEXITCODE)" }
 
 Copy-Item $sourcePath (Join-Path $modsSourceDir "$modId.wh.cpp") -Force
 Copy-Item $tempDll (Join-Path $modsDir $dllName) -Force
 
-$regPath = "HKLM:\$registryKey\Engine\Mods\$modId"
-New-Item -Path $regPath -Force | Out-Null
+$regSub = $registryKey -replace '^(HKLM|HKEY_LOCAL_MACHINE|HKCU|HKEY_CURRENT_USER)\\', ''
+$regPath = "HKLM:\$regSub\Engine\Mods\$modId"
+if (-not (Test-Path $regPath)) { New-Item -Path $regPath | Out-Null }
 Set-ItemProperty $regPath -Name LibraryFileName -Value $dllName -Type String
 Set-ItemProperty $regPath -Name Disabled -Value 0 -Type DWord
 Set-ItemProperty $regPath -Name Include -Value 'explorer.exe' -Type String
@@ -78,7 +82,7 @@ Set-ItemProperty $regPath -Name Version -Value $version -Type String
 Set-ItemProperty $regPath -Name LoggingEnabled -Value 0 -Type DWord
 
 $settingsPath = Join-Path $regPath 'Settings'
-New-Item -Path $settingsPath -Force | Out-Null
+if (-not (Test-Path $settingsPath)) { New-Item -Path $settingsPath | Out-Null }
 function Set-DefaultSetting([string]$name, $value, [string]$type) {
     $existing = Get-ItemProperty -Path $settingsPath -Name $name -ErrorAction SilentlyContinue
     if ($null -eq $existing) {
@@ -93,6 +97,9 @@ Set-DefaultSetting 'showClock' 1 'DWord'
 Set-DefaultSetting 'showPower' 1 'DWord'
 Set-DefaultSetting 'showFan' 1 'DWord'
 Set-DefaultSetting 'gpuIndex' 0 'DWord'
+Set-DefaultSetting 'itemOrder' 'temp,load,clock,power,fan' 'String'
+Set-DefaultSetting 'minVisible' 2 'DWord'
+Set-DefaultSetting 'rotateSeconds' 2 'DWord'
 
 Write-Host 'Restarting Windhawk service ...'
 Stop-Service -Name Windhawk -Force -ErrorAction SilentlyContinue

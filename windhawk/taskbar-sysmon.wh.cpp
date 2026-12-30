@@ -70,6 +70,15 @@ Settings are available in the Windhawk mod settings panel.
 - gpuIndex: 0
   $name: GPU index (0 = first detected)
   $description: "0-based index of the GPU to display. Only the selected GPU is polled."
+- itemOrder: "temp,load,clock,power,fan"
+  $name: Item order (priority left to right)
+  $description: "Comma-separated keys in priority order: temp, load, clock, power, fan. Enabled items not listed are appended in the default order."
+- minVisible: 2
+  $name: Minimum fixed columns (1-5)
+  $description: "When the taskbar slot is too narrow, lower-priority items collapse into one rotating cell while at least this many priority columns stay visible."
+- rotateSeconds: 2
+  $name: Rotating cell interval (seconds)
+  $description: "How often the collapsed lower-priority cell switches to the next item (1-10)."
 */
 // ==/WindhawkModSettings==
 
@@ -120,6 +129,23 @@ struct Settings {
     bool showPower = true;
     bool showFan = true;
     int gpuIndex = 0;
+    std::wstring itemOrder = L"temp,load,clock,power,fan";
+    int minVisible = 2;
+    int rotateSeconds = 2;
+};
+
+struct Config {
+    int placement = 1; // 0 = left, 1 = right
+    int lines = 2;
+    bool showTemp = true;
+    bool showLoad = true;
+    bool showClock = true;
+    bool showPower = true;
+    bool showFan = true;
+    int gpuIndex = 0;
+    std::wstring itemOrder;
+    int minVisible = 2;
+    int rotateSeconds = 2;
 };
 
 std::mutex g_settingsMutex;
@@ -142,20 +168,52 @@ void LoadSettings() {
     s.showFan = Wh_GetIntSetting(L"showFan") != 0;
     if (!(s.showTemp || s.showLoad || s.showClock || s.showPower || s.showFan)) s.showTemp = true;
     s.gpuIndex = std::max(0, static_cast<int>(Wh_GetIntSetting(L"gpuIndex")));
+    s.itemOrder = WindhawkUtils::StringSetting::make(L"itemOrder").get();
+    if (s.itemOrder.empty()) s.itemOrder = L"temp,load,clock,power,fan";
+    int mv = static_cast<int>(Wh_GetIntSetting(L"minVisible"));
+    s.minVisible = (mv <= 0) ? 2 : std::clamp(mv, 1, 5);
+    int rs = static_cast<int>(Wh_GetIntSetting(L"rotateSeconds"));
+    s.rotateSeconds = (rs <= 0) ? 2 : std::clamp(rs, 1, 10);
     std::lock_guard<std::mutex> lock(g_settingsMutex);
     g_settings = s;
 }
 
-struct Config {
-    int placement = 1; // 0 = left, 1 = right
-    int lines = 2;
-    bool showTemp = true;
-    bool showLoad = true;
-    bool showClock = true;
-    bool showPower = true;
-    bool showFan = true;
-    int gpuIndex = 0;
-};
+std::vector<int> BuildOrder(const Config& cfg) {
+    struct Entry { const wchar_t* name; int idx; bool enabled; };
+    const Entry all[5] = {
+        {L"temp", 0, cfg.showTemp},
+        {L"load", 1, cfg.showLoad},
+        {L"clock", 2, cfg.showClock},
+        {L"power", 3, cfg.showPower},
+        {L"fan", 4, cfg.showFan},
+    };
+    std::vector<int> order;
+    auto addToken = [&](const std::wstring& tok) {
+        if (tok.empty()) return;
+        for (const auto& a : all) {
+            if (a.enabled && _wcsicmp(tok.c_str(), a.name) == 0 &&
+                std::find(order.begin(), order.end(), a.idx) == order.end()) {
+                order.push_back(a.idx);
+                break;
+            }
+        }
+    };
+    std::wstring tok;
+    for (wchar_t ch : cfg.itemOrder) {
+        if (ch == L',' || ch == L';' || iswspace(ch)) {
+            addToken(tok);
+            tok.clear();
+        } else {
+            tok.push_back(ch);
+        }
+    }
+    addToken(tok);
+    for (const auto& a : all) {
+        if (a.enabled && std::find(order.begin(), order.end(), a.idx) == order.end()) order.push_back(a.idx);
+    }
+    if (order.empty()) order.push_back(0);
+    return order;
+}
 
 // ============================================================================
 // Metrics model
@@ -192,11 +250,14 @@ struct RenderData {
     int gpuCount = 0;
     int gpuSelected = 0;
     double scale = 1.0;
+    std::vector<int> cols; // display columns: 0..4 = metric, 5 = rotating lower-priority cell
+    int rotateMetric = 0;
+    int rotateWidth = 60;
 };
 
-const int kColW[5] = {58, 48, 68, 48, 66}; // temp, load, clock, power, fan (logical px)
-const int kPadL2 = 11, kPadR2 = 13, kLabelW = 46, kGap2 = 6;
-const int kPadL1 = 12, kPadR1 = 14;
+const int kColW[5] = {46, 38, 56, 44, 60}; // temp, load, clock, power, fan (logical px, tightened)
+const int kPadL2 = 9, kPadR2 = 11, kLabelW = 44, kGap2 = 5;
+const int kPadL1 = 10, kPadR1 = 12;
 const int kHeight2 = 48;
 const int kHeight1 = 36;
 
@@ -309,7 +370,9 @@ struct Layout {
     int pw = 0, ph = 0;
     int logicalW = 0, logicalH = 0;
     bool twoLine = true;
-    std::vector<int> cols; // 0..4
+    std::vector<int> cols; // 0..4 metric, 5 rotating cell
+    std::vector<int> colW; // logical column widths (2-line)
+    int rotMetric = 0;
     struct Seg { float x = 0, w = 0; };
     std::vector<Seg> g1, g2;
     float sepX = 0;
@@ -489,21 +552,21 @@ private:
 
         Layout lo;
         lo.twoLine = (d.cfg.lines != 1);
-        lo.cols.clear();
-        if (d.cfg.showTemp) lo.cols.push_back(0);
-        if (d.cfg.showLoad) lo.cols.push_back(1);
-        if (d.cfg.showClock) lo.cols.push_back(2);
-        if (d.cfg.showPower) lo.cols.push_back(3);
-        if (d.cfg.showFan) lo.cols.push_back(4);
+        lo.cols = d.cols;
         if (lo.cols.empty()) lo.cols.push_back(0);
+        lo.rotMetric = std::clamp(d.rotateMetric, 0, 4);
 
         double s = d.scale > 0.25 ? d.scale : 1.0;
 
         if (lo.twoLine) {
             lo.logicalH = kHeight2;
             int w = kPadL2 + kLabelW + kGap2;
+            lo.colW.clear();
             for (size_t i = 0; i < lo.cols.size(); ++i) {
-                w += kColW[lo.cols[i]];
+                int ci = lo.cols[i];
+                int cw = (ci < 5) ? kColW[ci] : d.rotateWidth;
+                lo.colW.push_back(cw);
+                w += cw;
                 if (i + 1 < lo.cols.size()) w += kGap2;
             }
             w += kPadR2;
@@ -529,9 +592,10 @@ private:
             Font unitFont(&fam, fUnit, FontStyleBold, UnitPixel);
             Font labelFont(&fam, fLabel, FontStyleBold, UnitPixel);
             float unitGap = 1.4f * (float)s;
-            float innerGap = 5.0f * (float)s;
+            float innerGap = 4.0f * (float)s;
             float iconW = 13.0f * (float)s;
-            float iconGap = 3.0f * (float)s;
+            float iconGap = 2.5f * (float)s;
+            const float rotCellW = d.rotateWidth * (float)s;
 
             auto buildGroup = [&](const std::wstring& label, const Cell* cells, std::vector<Layout::Seg>& segs, float startX) -> float {
                 segs.clear();
@@ -539,10 +603,15 @@ private:
                 segs.push_back({startX, lw});
                 float cur = startX + lw;
                 for (size_t i = 0; i < lo.cols.size(); ++i) {
-                    const Cell& c = cells[lo.cols[i]];
-                    float wNum = MeasureW(g, c.num, numFonts[lo.cols[i]]);
-                    float w = wNum;
-                    if (!c.unit.empty()) w += unitGap + MeasureW(g, c.unit, unitFont);
+                    int ci = lo.cols[i];
+                    const Cell& c = cells[(ci < 5) ? ci : lo.rotMetric];
+                    float w;
+                    if (ci < 5) {
+                        w = MeasureW(g, c.num, numFonts[ci]);
+                        if (!c.unit.empty()) w += unitGap + MeasureW(g, c.unit, unitFont);
+                    } else {
+                        w = rotCellW;
+                    }
                     cur += innerGap;
                     segs.push_back({cur, w});
                     cur += w;
@@ -575,12 +644,17 @@ private:
         for (int i = 0; i < 5; ++i) addCell(cellsCpu_[i]);
         sg += L'#';
         for (int i = 0; i < 5; ++i) addCell(cellsGpu_[i]);
-        wchar_t tail[96];
-        swprintf(tail, 96, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d",
+        wchar_t tail[160];
+        std::wstring colSig;
+        for (int ci : lo.cols) { colSig += std::to_wstring(ci); colSig += L','; }
+        swprintf(tail, 160, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d",
                  d.cfg.lines, d.cfg.showTemp ? 1 : 0, d.cfg.showLoad ? 1 : 0, d.cfg.showClock ? 1 : 0,
                  d.cfg.showPower ? 1 : 0, d.cfg.showFan ? 1 : 0, d.gpuCount > 1 ? 1 : 0,
-                 static_cast<int>(std::lround(s * 1000.0)), lo.pw, lo.ph, static_cast<int>(lo.cols.size()), d.gpuSelected);
+                 static_cast<int>(std::lround(s * 1000.0)), lo.pw, lo.ph, static_cast<int>(lo.cols.size()),
+                 d.gpuSelected, lo.rotMetric, d.rotateWidth);
         sg += tail;
+        sg += L'@';
+        sg += colSig;
         sig_ = sg;
     }
 
@@ -660,8 +734,9 @@ private:
                 float cx = (kPadL2 + kLabelW + kGap2) * s;
                 for (size_t i = 0; i < layout_.cols.size(); ++i) {
                     int ci = layout_.cols[i];
-                    float cw = kColW[ci] * s;
-                    DrawValue2(g, *numFonts[ci], *unitFonts[ci], cells[ci], cx + cw, baseline, unitGap, unitAlpha);
+                    int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    float cw = layout_.colW[i] * s;
+                    DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, unitAlpha);
                     cx += cw + kGap2 * s;
                 }
             }
@@ -691,7 +766,8 @@ private:
                 }
                 for (size_t i = 0; i < layout_.cols.size() && i + 1 < segs.size(); ++i) {
                     int ci = layout_.cols[i];
-                    DrawValueInline(g, *numFonts[ci], fUnit, cells[ci], segs[i + 1].x, baseline, unitGap, unitAlpha);
+                    int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, unitAlpha);
                 }
             };
             drawGroup(true, layout_.g1);
@@ -1378,6 +1454,9 @@ void TickWidget(HWND hwnd) {
     cfg.showPower = s.showPower;
     cfg.showFan = s.showFan;
     cfg.gpuIndex = s.gpuIndex;
+    cfg.itemOrder = s.itemOrder;
+    cfg.minVisible = s.minVisible;
+    cfg.rotateSeconds = s.rotateSeconds;
 
     int gpuCount = static_cast<int>(g_sensors->Gpus().size());
     int wantGpu = gpuCount > 0 ? std::clamp(cfg.gpuIndex, 0, gpuCount - 1) : 0;
@@ -1395,13 +1474,88 @@ void TickWidget(HWND hwnd) {
     rd.gpu = g_sensors->Gpu();
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
-    rd.scale = anchor.dpiScale;
+
+    const std::vector<int> order = BuildOrder(cfg);
+    const int N = static_cast<int>(order.size());
+    const int minVis = std::clamp(cfg.minVisible, 1, 5);
+    const int rotSec = std::max(1, cfg.rotateSeconds);
+
+    auto rotWidthFor = [&](int startIdx) {
+        int mw = 0;
+        for (int i = startIdx; i < N; ++i) mw = std::max(mw, kColW[order[i]]);
+        return mw > 0 ? mw : kColW[0];
+    };
+    auto rotMetricAt = [&](int startIdx) {
+        int rem = N - startIdx;
+        if (rem <= 0) return order[0];
+        unsigned long long step = GetTickCount64() / (1000ULL * static_cast<unsigned long long>(rotSec));
+        return order[startIdx + static_cast<int>(step % static_cast<unsigned long long>(rem))];
+    };
+
+    // Choose columns for the available pixel width at the given scale.
+    // If the full order doesn't fit, lower-priority items collapse into one
+    // rotating cell while at least minVisible priority columns stay visible.
+    auto chooseCols = [&](int availPx, double scale) {
+        rd.cols = order;
+        rd.rotateMetric = 0;
+        rd.rotateWidth = rotWidthFor(0);
+        rd.scale = scale;
+        int w = 0, h = 0;
+        g_renderer->Measure(rd, &w, &h);
+        if (availPx <= 0 || w <= availPx) return;
+
+        for (int k = N - 2; k >= minVis; --k) {
+            if (k < 1) break;
+            std::vector<int> cols(order.begin(), order.begin() + k);
+            cols.push_back(5);
+            rd.cols = cols;
+            rd.rotateWidth = rotWidthFor(k);
+            rd.rotateMetric = rotMetricAt(k);
+            g_renderer->Measure(rd, &w, &h);
+            if (w <= availPx) return;
+        }
+        // Still too wide: use the minimum visible layout (or full layout if a
+        // rotating cell would not save any width). Caller scales it down.
+        int k = std::min(minVis, N);
+        if (N >= 3 && k <= N - 2) {
+            std::vector<int> cols(order.begin(), order.begin() + k);
+            cols.push_back(5);
+            rd.cols = cols;
+            rd.rotateWidth = rotWidthFor(k);
+            rd.rotateMetric = rotMetricAt(k);
+        } else {
+            rd.cols = order;
+            rd.rotateMetric = 0;
+            rd.rotateWidth = rotWidthFor(0);
+        }
+        rd.scale = scale;
+        g_renderer->Measure(rd, &w, &h);
+    };
+
+    auto measureNow = [&]() {
+        int w = 0, h = 0;
+        g_renderer->Measure(rd, &w, &h);
+        return std::make_pair(w, h);
+    };
+    auto applyFit = [&](int availPx) {
+        auto wh = measureNow();
+        if (availPx > 0 && wh.first > availPx) {
+            double fit = static_cast<double>(availPx) / static_cast<double>(wh.first);
+            rd.scale *= fit;
+            wh = measureNow();
+            if (availPx > 0 && wh.first > availPx) {
+                rd.scale *= (static_cast<double>(availPx) / static_cast<double>(wh.first)) * 0.995;
+                wh = measureNow();
+            }
+        }
+        return wh;
+    };
 
     int pw = 0, ph = 0;
-    g_renderer->Measure(rd, &pw, &ph);
     int x = 0, y = 0;
     bool placed = false;
     const double kMinLeftFit = 0.50;
+    const double dpiScale = anchor.dpiScale;
     const int gapPx = std::max(4, static_cast<int>(std::lround(8.0 * anchor.dpiScale)));
     const int edgePx = std::max(4, static_cast<int>(std::lround(6.0 * anchor.dpiScale)));
 
@@ -1409,25 +1563,21 @@ void TickWidget(HWND hwnd) {
         int leftX = 0, rightLim = 0;
         if (GetLeftSlot(anchor, &leftX, &rightLim)) {
             const int avail = rightLim - leftX;
-            bool tooNarrow = false;
-            if (pw > avail) {
-                double fit = static_cast<double>(avail) / static_cast<double>(pw);
-                if (fit >= kMinLeftFit) {
-                    rd.scale = anchor.dpiScale * fit;
-                    g_renderer->Measure(rd, &pw, &ph);
-                    if (pw > avail) {
-                        rd.scale *= (static_cast<double>(avail) / static_cast<double>(pw)) * 0.995;
-                        g_renderer->Measure(rd, &pw, &ph);
-                    }
-                } else {
-                    tooNarrow = true;
-                }
-            }
-            if (!tooNarrow) {
+            chooseCols(avail, dpiScale);
+            auto wh = measureNow();
+            if (wh.first <= avail) {
+                pw = wh.first; ph = wh.second;
                 x = leftX;
-                y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
-                if (y < anchor.taskbar.top) y = anchor.taskbar.top;
                 placed = true;
+            } else {
+                double fit = static_cast<double>(avail) / static_cast<double>(wh.first);
+                if (fit >= kMinLeftFit) {
+                    wh = applyFit(avail);
+                    pw = wh.first; ph = wh.second;
+                    x = leftX;
+                    placed = true;
+                }
+                // else: not enough room even scaled -> fall through to right slot
             }
         }
     }
@@ -1437,21 +1587,16 @@ void TickWidget(HWND hwnd) {
         int rightLim = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
                                       : static_cast<int>(anchor.taskbar.right) - edgePx;
         const int avail = rightLim - leftLim;
-        if (avail > 0 && pw > avail) {
-            double fit = static_cast<double>(avail) / static_cast<double>(pw);
-            rd.scale = anchor.dpiScale * fit;
-            g_renderer->Measure(rd, &pw, &ph);
-            if (pw > avail) {
-                rd.scale *= (static_cast<double>(avail) / static_cast<double>(pw)) * 0.995;
-                g_renderer->Measure(rd, &pw, &ph);
-            }
-        }
+        chooseCols(avail, dpiScale);
+        auto wh = applyFit(avail);
+        pw = wh.first; ph = wh.second;
         x = rightLim - pw;
         if (x < leftLim) x = leftLim;
-        y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
-        if (y < anchor.taskbar.top) y = anchor.taskbar.top;
         placed = true;
     }
+
+    y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
+    if (y < anchor.taskbar.top) y = anchor.taskbar.top;
 
     bool ok = g_renderer->Present(hwnd, rd, x, y);
     if (ok) {
