@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdarg>
 
 #include "resource.h"
 #include "config.h"
@@ -20,6 +21,38 @@ const wchar_t* kAppName = L"Taskbar SysMon";
 const wchar_t* kAppVersion = L"0.1.0";
 const UINT WM_TRAY = WM_APP + 1;
 const UINT_PTR TIMER_POLL = 1;
+const UINT_PTR TIMER_TOPCHECK = 2;
+
+bool g_logEnabled = false;
+
+void LogFmt(const wchar_t* fmt, ...) {
+    if (!g_logEnabled) return;
+    wchar_t buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(buf, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    wchar_t dir[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, dir);
+    std::wstring path = std::wstring(dir) + L"TaskbarSysMon-debug.log";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") == 0 && f) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        fwprintf(f, L"%02d:%02d:%02d.%03d %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, buf);
+        fclose(f);
+    }
+}
+
+std::wstring WindowDesc(HWND h) {
+    wchar_t cls[128] = {};
+    GetClassNameW(h, cls, 128);
+    RECT r{};
+    if (h) GetWindowRect(h, &r);
+    wchar_t buf[320];
+    swprintf(buf, 320, L"%s[%d,%d-%d,%d] vis=%d", cls, r.left, r.top, r.right, r.bottom, h ? (IsWindowVisible(h) ? 1 : 0) : 0);
+    return buf;
+}
 
 enum : UINT {
     IDM_LEFT = 100, IDM_RIGHT, IDM_LINES2, IDM_LINES1,
@@ -80,13 +113,10 @@ private:
     HWND host_ = nullptr;
     HWND overlay_ = nullptr;
     bool overlayShown_ = false;
+    bool menuOpen_ = false;
     UINT taskbarCreatedMsg_ = 0;
     std::wstring lastTip_;
 
-    bool dragging_ = false;
-    bool dragMoved_ = false;
-    POINT dragStart_{};
-    POINT dragOffset_{};
     TaskbarAnchor lastAnchor_{};
 
     static LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -98,6 +128,7 @@ private:
     void RemoveTrayIcon();
     void UpdateTooltip();
     void Tick();
+    void EnsureOnTop();
     void ShowMenu();
     void ShowInfo();
     void HandleMenu(UINT cmd);
@@ -105,6 +136,11 @@ private:
 };
 
 bool App::Init() {
+    {
+        wchar_t flag[8] = {};
+        g_logEnabled = GetEnvironmentVariableW(L"SYSMON_LOG", flag, 8) > 0 && flag[0] == L'1';
+    }
+    LogFmt(L"Init start");
     Gdiplus::GdiplusStartupInput gi{};
     if (Gdiplus::GdiplusStartup(&gdiToken_, &gi, nullptr) != Gdiplus::Ok) return false;
 
@@ -145,6 +181,7 @@ bool App::Init() {
     AddTrayIcon();
     UpdateTooltip();
     SetTimer(host_, TIMER_POLL, 1000, nullptr);
+    SetTimer(host_, TIMER_TOPCHECK, 200, nullptr);
     Tick();
     return true;
 }
@@ -181,6 +218,7 @@ void App::RemoveTrayIcon() {
 
 void App::HideOverlay() {
     if (overlay_ && overlayShown_) {
+        LogFmt(L"HideOverlay");
         ShowWindow(overlay_, SW_HIDE);
         overlayShown_ = false;
     }
@@ -236,7 +274,15 @@ void App::Tick() {
 
     TaskbarAnchor anchor = QueryTaskbar(config_.placement == 0);
     lastAnchor_ = anchor;
-    if (!anchor.valid || IsFullscreenAppOnTaskbarMonitor(anchor)) {
+    bool fullscreen = false;
+    if (anchor.valid) {
+        fullscreen = IsFullscreenAppOnTaskbarMonitor(anchor);
+        if (fullscreen) {
+            HWND fg = GetForegroundWindow();
+            LogFmt(L"Tick fullscreen-block fg=%s", WindowDesc(fg).c_str());
+        }
+    }
+    if (!anchor.valid || fullscreen) {
         HideOverlay();
         return;
     }
@@ -253,6 +299,10 @@ void App::Tick() {
     renderer_.Measure(rd, &pw, &ph);
     int x = 0, y = 0;
     bool placed = false;
+    const double kMinLeftFit = 0.50;
+    const int gapPx = std::max(4, static_cast<int>(std::lround(8.0 * anchor.dpiScale)));
+    const int edgePx = std::max(4, static_cast<int>(std::lround(6.0 * anchor.dpiScale)));
+
     if (config_.placement == 0) {
         // Left placement = between the Windows widgets/weather area and the Start button.
         int leftX = 0, rightLim = 0;
@@ -261,7 +311,7 @@ void App::Tick() {
             bool tooNarrow = false;
             if (pw > avail) {
                 double fit = static_cast<double>(avail) / static_cast<double>(pw);
-                if (fit >= 0.70) {
+                if (fit >= kMinLeftFit) {
                     rd.scale = anchor.dpiScale * fit;
                     renderer_.Measure(rd, &pw, &ph);
                     if (pw > avail) {
@@ -277,21 +327,61 @@ void App::Tick() {
                 y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
                 if (y < anchor.taskbar.top) y = anchor.taskbar.top;
                 placed = true;
-            } else {
-                // Even scaled down it cannot fit between widgets and Start: fall back to right side.
-                ComputeWidgetPosition(anchor, pw, ph, 1, &x, &y);
-                placed = true;
             }
         }
-        // If there is no slot left of Start (e.g. left-aligned taskbar), use after-apps fallback.
+        // No room left of Start (or too narrow) -> fall through to the right slot.
     }
     if (!placed) {
-        ComputeWidgetPosition(anchor, pw, ph, config_.placement, &x, &y);
+        // Right placement = between the app icon group and the system tray.
+        // If the gap is tighter than the capsule, shrink uniformly so running app icons
+        // and the tray are never covered.
+        int leftLim = anchor.taskbar.left + edgePx;
+        if (anchor.hasApps) leftLim = std::max(leftLim, static_cast<int>(anchor.apps.right) + gapPx);
+        int rightLim = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
+                                      : static_cast<int>(anchor.taskbar.right) - edgePx;
+        const int avail = rightLim - leftLim;
+        if (avail > 0 && pw > avail) {
+            double fit = static_cast<double>(avail) / static_cast<double>(pw);
+            rd.scale = anchor.dpiScale * fit;
+            renderer_.Measure(rd, &pw, &ph);
+            if (pw > avail) {
+                rd.scale *= (static_cast<double>(avail) / static_cast<double>(pw)) * 0.995;
+                renderer_.Measure(rd, &pw, &ph);
+            }
+        }
+        x = rightLim - pw;
+        if (x < leftLim) x = leftLim;
+        y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
+        if (y < anchor.taskbar.top) y = anchor.taskbar.top;
+        placed = true;
     }
     bool ok = renderer_.Present(overlay_, rd, x, y);
+    LogFmt(L"Tick present ok=%d x=%d y=%d size=%dx%d scale=%.3f shown=%d", ok ? 1 : 0, x, y, pw, ph, rd.scale, overlayShown_ ? 1 : 0);
     if (ok && !overlayShown_) {
         ShowWindow(overlay_, SW_SHOWNOACTIVATE);
         overlayShown_ = true;
+        LogFmt(L"ShowWindow overlay");
+    }
+    if (ok) EnsureOnTop();
+}
+
+// The Windows taskbar (Shell_TrayWnd) is itself topmost and can re-raise above our
+// layered window after shell interactions. Re-assert our z-order only when needed.
+void App::EnsureOnTop() {
+    if (!overlay_ || !overlayShown_ || menuOpen_) return;
+    HWND hTb = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!hTb) return;
+    bool tbAbove = false;
+    HWND h = GetWindow(overlay_, GW_HWNDPREV);
+    int guard = 0;
+    while (h && guard++ < 64) {
+        if (h == hTb) { tbAbove = true; break; }
+        h = GetWindow(h, GW_HWNDPREV);
+    }
+    if (tbAbove) {
+        LogFmt(L"EnsureOnTop raise overlay");
+        SetWindowPos(overlay_, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 
@@ -365,10 +455,15 @@ void App::ShowMenu() {
     POINT pt{};
     GetCursorPos(&pt);
     SetForegroundWindow(host_);
+    menuOpen_ = true;
+    LogFmt(L"Menu open");
     UINT cmd = static_cast<UINT>(TrackPopupMenu(root, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
                                                 pt.x, pt.y, 0, host_, nullptr));
+    menuOpen_ = false;
+    LogFmt(L"Menu close cmd=%u", cmd);
     PostMessageW(host_, WM_NULL, 0, 0);
     DestroyMenu(root);
+    EnsureOnTop();
     if (cmd) HandleMenu(cmd);
 }
 
@@ -440,6 +535,7 @@ LRESULT App::HostMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_TIMER:
             if (wp == TIMER_POLL) Tick();
+            else if (wp == TIMER_TOPCHECK) EnsureOnTop();
             return 0;
         case WM_TRAY: {
             UINT ev = static_cast<UINT>(lp);
@@ -460,6 +556,7 @@ LRESULT App::HostMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, TIMER_POLL);
+            KillTimer(hwnd, TIMER_TOPCHECK);
             RemoveTrayIcon();
             if (overlay_) DestroyWindow(overlay_);
             PostQuitMessage(0);
@@ -489,58 +586,10 @@ LRESULT App::OverlayMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_RBUTTONUP:
             ShowMenu();
             return 0;
-        case WM_LBUTTONDOWN: {
-            dragging_ = true;
-            dragMoved_ = false;
-            GetCursorPos(&dragStart_);
-            RECT wr{};
-            GetWindowRect(hwnd, &wr);
-            dragOffset_.x = dragStart_.x - wr.left;
-            dragOffset_.y = dragStart_.y - wr.top;
-            SetCapture(hwnd);
-            return 0;
-        }
-        case WM_MOUSEMOVE: {
-            if (dragging_ && (wp & MK_LBUTTON) && lastAnchor_.valid) {
-                POINT cur{};
-                GetCursorPos(&cur);
-                if (std::abs(cur.x - dragStart_.x) > 4) dragMoved_ = true;
-                if (dragMoved_) {
-                    RECT wr{};
-                    GetWindowRect(hwnd, &wr);
-                    int w = wr.right - wr.left;
-                    int minX = lastAnchor_.taskbar.left + 4;
-                    int maxX = lastAnchor_.taskbar.right - w - 4;
-                    if (maxX < minX) maxX = minX;
-                    int nx = std::clamp(static_cast<int>(cur.x - dragOffset_.x), minX, maxX);
-                    int ny = lastAnchor_.taskbar.top + (lastAnchor_.taskbar.bottom - lastAnchor_.taskbar.top - (wr.bottom - wr.top)) / 2;
-                    SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-                }
-            }
-            return 0;
-        }
-        case WM_LBUTTONUP: {
-            if (dragging_) {
-                dragging_ = false;
-                ReleaseCapture();
-                if (dragMoved_ && lastAnchor_.valid) {
-                    POINT cur{};
-                    GetCursorPos(&cur);
-                    int mid = lastAnchor_.taskbar.left + (lastAnchor_.taskbar.right - lastAnchor_.taskbar.left) / 2;
-                    int newPlacement = (cur.x < mid) ? 0 : 1;
-                    if (newPlacement != config_.placement) {
-                        config_.placement = newPlacement;
-                        config_.Save();
-                    }
-                    Tick();
-                } else {
-                    ShowMenu();
-                }
-            }
-            return 0;
-        }
-        case WM_CAPTURECHANGED:
-            dragging_ = false;
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+            // The capsule is fixed in place: ignore left clicks (no drag, no menu).
             return 0;
         default:
             return DefWindowProcW(hwnd, msg, wp, lp);

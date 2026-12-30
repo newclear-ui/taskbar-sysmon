@@ -10,11 +10,11 @@ using namespace Gdiplus;
 
 namespace {
 
-const int kColW[5] = {56, 46, 68, 46, 66}; // temp, load, clock, power, fan (logical px)
-const int kPadL2 = 11, kPadR2 = 13, kLabelW = 44, kGap2 = 6;
+const int kColW[5] = {58, 48, 68, 48, 66}; // temp, load, clock, power, fan (logical px)
+const int kPadL2 = 11, kPadR2 = 13, kLabelW = 46, kGap2 = 6;
 const int kPadL1 = 12, kPadR1 = 14;
-const int kHeight2 = 44;
-const int kHeight1 = 32;
+const int kHeight2 = 48;
+const int kHeight1 = 36;
 
 struct Rgb { BYTE r, g, b; };
 const Rgb kMint{0x46, 0xE3, 0xB7};
@@ -313,9 +313,9 @@ struct CapsuleRenderer::Impl {
             Graphics g(&scratch);
             g.SetTextRenderingHint(TextRenderingHintAntiAlias);
             FontFamily fam(L"Segoe UI");
-            const float fTemp = 14.0f * (float)s, fLoad = 13.0f * (float)s, fClock = 12.0f * (float)s,
-                        fPower = 12.5f * (float)s, fFan = 11.5f * (float)s, fUnit = 7.5f * (float)s,
-                        fLabel = 8.5f * (float)s;
+            const float fTemp = 16.0f * (float)s, fLoad = 14.5f * (float)s, fClock = 13.0f * (float)s,
+                        fPower = 13.5f * (float)s, fFan = 12.5f * (float)s, fUnit = 8.0f * (float)s,
+                        fLabel = 9.0f * (float)s;
             Font numFonts[5] = {
                 Font(&fam, fTemp, FontStyleBold, UnitPixel),
                 Font(&fam, fLoad, FontStyleBold, UnitPixel),
@@ -325,9 +325,9 @@ struct CapsuleRenderer::Impl {
             };
             Font unitFont(&fam, fUnit, FontStyleBold, UnitPixel);
             Font labelFont(&fam, fLabel, FontStyleBold, UnitPixel);
-            float unitGap = 1.2f * (float)s;
+            float unitGap = 1.4f * (float)s;
             float innerGap = 5.0f * (float)s;
-            float iconW = 12.0f * (float)s;
+            float iconW = 13.0f * (float)s;
             float iconGap = 3.0f * (float)s;
 
             auto buildGroup = [&](const std::wstring& label, const Cell* cells, std::vector<Layout::Seg>& segs, float startX) -> float {
@@ -431,32 +431,32 @@ struct CapsuleRenderer::Impl {
         const float unitAlpha = 158.0f;
 
         if (layout.twoLine) {
-            Font fTemp(&fam, 15.0f * s, FontStyleBold, UnitPixel);
-            Font fLoad(&fam, 13.5f * s, FontStyleBold, UnitPixel);
-            Font fClock(&fam, 12.5f * s, FontStyleBold, UnitPixel);
-            Font fPower(&fam, 13.0f * s, FontStyleBold, UnitPixel);
-            Font fFan(&fam, 12.0f * s, FontStyleBold, UnitPixel);
-            Font fUnit(&fam, 8.0f * s, FontStyleBold, UnitPixel);
-            Font fTempUnit(&fam, 8.5f * s, FontStyleBold, UnitPixel);
-            Font fLabel(&fam, 8.5f * s, FontStyleBold, UnitPixel);
+            Font fTemp(&fam, 17.0f * s, FontStyleBold, UnitPixel);
+            Font fLoad(&fam, 15.0f * s, FontStyleBold, UnitPixel);
+            Font fClock(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fPower(&fam, 14.5f * s, FontStyleBold, UnitPixel);
+            Font fFan(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fUnit(&fam, 9.0f * s, FontStyleBold, UnitPixel);
+            Font fTempUnit(&fam, 9.5f * s, FontStyleBold, UnitPixel);
+            Font fLabel(&fam, 9.5f * s, FontStyleBold, UnitPixel);
             Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
             Font* unitFonts[5] = {&fTempUnit, &fUnit, &fUnit, &fUnit, &fUnit};
-            const float unitGap = 1.4f * s;
+            const float unitGap = 1.6f * s;
 
             for (int row = 0; row < 2; ++row) {
                 const bool isCpu = (row == 0);
                 const Cell* cells = isCpu ? cellsCpu : cellsGpu;
-                float rowCenter = (row == 0 ? 13.0f : 31.0f) * s;
-                float baseline = rowCenter + 5.25f * s;
+                float rowCenter = (row == 0 ? 13.5f : 34.5f) * s;
+                float baseline = rowCenter + 5.85f * s;
 
                 // Label icon + text
                 float lx = kPadL2 * s;
-                float iconSize = 13.0f * s;
+                float iconSize = 14.0f * s;
                 float iy = rowCenter - iconSize / 2.0f;
                 const Rgb& labRgb = isCpu ? kCpuLab : kGpuLab;
                 if (isCpu) DrawCpuIcon(g, lx, iy, iconSize, labRgb);
-                else DrawGpuIcon(g, lx - 1.0f * s, iy, 15.0f * s, 13.0f * s, labRgb);
-                float labelX = lx + 15.0f * s + 2.5f * s;
+                else DrawGpuIcon(g, lx - 0.5f * s, rowCenter - 6.75f * s, 15.5f * s, 13.5f * s, labRgb);
+                float labelX = lx + 15.5f * s + 2.5f * s;
                 DrawTextBaseline(g, isCpu ? labelCpu : labelGpu, fLabel, Color(235, 238, 244, 255), labelX, baseline);
 
                 // Columns
@@ -469,27 +469,27 @@ struct CapsuleRenderer::Impl {
                 }
             }
         } else {
-            Font fTemp(&fam, 14.0f * s, FontStyleBold, UnitPixel);
-            Font fLoad(&fam, 13.0f * s, FontStyleBold, UnitPixel);
-            Font fClock(&fam, 12.0f * s, FontStyleBold, UnitPixel);
-            Font fPower(&fam, 12.5f * s, FontStyleBold, UnitPixel);
-            Font fFan(&fam, 11.5f * s, FontStyleBold, UnitPixel);
-            Font fUnit(&fam, 7.5f * s, FontStyleBold, UnitPixel);
-            Font fLabel(&fam, 8.5f * s, FontStyleBold, UnitPixel);
+            Font fTemp(&fam, 16.0f * s, FontStyleBold, UnitPixel);
+            Font fLoad(&fam, 14.5f * s, FontStyleBold, UnitPixel);
+            Font fClock(&fam, 13.0f * s, FontStyleBold, UnitPixel);
+            Font fPower(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fFan(&fam, 12.5f * s, FontStyleBold, UnitPixel);
+            Font fUnit(&fam, 8.0f * s, FontStyleBold, UnitPixel);
+            Font fLabel(&fam, 9.0f * s, FontStyleBold, UnitPixel);
             Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
-            const float unitGap = 1.2f * s;
-            const float centerY = 16.0f * s;
-            const float baseline = centerY + 4.85f * s;
+            const float unitGap = 1.4f * s;
+            const float centerY = 18.0f * s;
+            const float baseline = centerY + 5.6f * s;
 
             auto drawGroup = [&](bool isCpu, const std::vector<Layout::Seg>& segs) {
                 const Cell* cells = isCpu ? cellsCpu : cellsGpu;
                 const Rgb& labRgb = isCpu ? kCpuLab : kGpuLab;
-                float iconSize = 12.0f * s;
+                float iconSize = 13.0f * s;
                 float iy = centerY - iconSize / 2.0f;
                 if (!segs.empty()) {
                     if (isCpu) DrawCpuIcon(g, segs[0].x, iy, iconSize, labRgb);
-                    else DrawGpuIcon(g, segs[0].x - 1.0f * s, iy, 15.0f * s, 13.0f * s, labRgb);
-                    float labelX = segs[0].x + 12.0f * s + 3.0f * s;
+                    else DrawGpuIcon(g, segs[0].x - 0.5f * s, centerY - 6.5f * s, 15.0f * s, 13.0f * s, labRgb);
+                    float labelX = segs[0].x + 13.0f * s + 3.0f * s;
                     DrawTextBaseline(g, isCpu ? labelCpu : labelGpu, fLabel, Color(235, 238, 244, 255), labelX, baseline);
                 }
                 for (size_t i = 0; i < layout.cols.size() && i + 1 < segs.size(); ++i) {
@@ -500,7 +500,7 @@ struct CapsuleRenderer::Impl {
             drawGroup(true, layout.g1);
             // Divider
             Pen sepPen(Color(120, 160, 180, 230), std::max(1.0f, 1.0f * s));
-            g.DrawLine(&sepPen, layout.sepX + 0.5f * s, centerY - 7.5f * s, layout.sepX + 0.5f * s, centerY + 7.5f * s);
+            g.DrawLine(&sepPen, layout.sepX + 0.5f * s, centerY - 8.5f * s, layout.sepX + 0.5f * s, centerY + 8.5f * s);
             drawGroup(false, layout.g2);
         }
     }

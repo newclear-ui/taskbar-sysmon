@@ -157,6 +157,11 @@ struct SensorEngine::Impl {
     // ---------------- Core Temp shared memory
     bool OpenCoreTemp() {
         if (ctPtr) return true;
+        {
+            // Test/override switch: SYSMON_DISABLE_CORETEMP=1 simulates a machine without Core Temp.
+            wchar_t flag[8] = {};
+            if (GetEnvironmentVariableW(L"SYSMON_DISABLE_CORETEMP", flag, 8) > 0 && flag[0] == L'1') return false;
+        }
         HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"CoreTempMappingObjectEx");
         if (!h) return false;
         void* v = MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0);
