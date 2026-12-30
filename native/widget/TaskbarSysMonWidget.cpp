@@ -25,6 +25,7 @@
 #include <pdhmsg.h>
 #include <dxgi.h>
 #include <uiautomationclient.h>
+#include <tlhelp32.h>
 #include "TaskbarXaml.h"
 
 #include <algorithm>
@@ -923,6 +924,7 @@ private:
         double baseMhz = 0.0;
         HANDLE ctMap = nullptr;
         const unsigned char* ctPtr = nullptr;
+        DWORD lastCtCheckTick = 0;
         unsigned tick = 0;
 
         DeviceMetrics gpu;
@@ -933,9 +935,35 @@ private:
 
         ~Impl() {
             if (pdhQuery) PdhCloseQuery(pdhQuery);
+            ReleaseCoreTemp();
+            nvml.Unload();
+        }
+
+        void ReleaseCoreTemp() {
             if (ctPtr) UnmapViewOfFile(ctPtr);
             if (ctMap) CloseHandle(ctMap);
-            nvml.Unload();
+            ctPtr = nullptr;
+            ctMap = nullptr;
+        }
+
+        static bool IsCoreTempRunning() {
+            HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snap == INVALID_HANDLE_VALUE) return false;
+            PROCESSENTRY32W pe{};
+            pe.dwSize = sizeof(pe);
+            bool found = false;
+            if (Process32FirstW(snap, &pe)) {
+                do {
+                    if (_wcsicmp(pe.szExeFile, L"CoreTemp.exe") == 0 ||
+                        _wcsicmp(pe.szExeFile, L"Core Temp.exe") == 0 ||
+                        _wcsicmp(pe.szExeFile, L"CoreTemp64.exe") == 0) {
+                        found = true;
+                        break;
+                    }
+                } while (Process32NextW(snap, &pe));
+            }
+            CloseHandle(snap);
+            return found;
         }
 
         bool OpenCoreTemp() {
@@ -947,6 +975,24 @@ private:
             ctMap = h;
             ctPtr = static_cast<const unsigned char*>(v);
             return true;
+        }
+
+        // Core Temp's shared memory stays alive as long as we hold a mapping
+        // handle, with frozen last values after Core Temp exits. Only use it
+        // while the Core Temp process is actually running.
+        void UpdateCoreTemp() {
+            DWORD now = GetTickCount();
+            if (lastCtCheckTick != 0 && now - lastCtCheckTick < 2000) return;
+            lastCtCheckTick = now;
+            bool running = IsCoreTempRunning();
+            if (!running) {
+                if (ctPtr) {
+                    ReleaseCoreTemp();
+                    V2Log(L"Core Temp is not running; released stale Core Temp mapping");
+                }
+                return;
+            }
+            if (!ctPtr) OpenCoreTemp();
         }
 
         void InitCpu() {
@@ -978,7 +1024,7 @@ private:
                 }
             }
             if (baseMhz <= 0.0) baseMhz = 3000.0;
-            OpenCoreTemp();
+            UpdateCoreTemp();
         }
 
         void PollCpu() {
@@ -1001,7 +1047,7 @@ private:
                 haveSysTimes = true;
             }
 
-            if (!ctPtr && (tick % 5 == 0)) OpenCoreTemp();
+            UpdateCoreTemp();
 
             cpu.hasTemp = false;
             cpu.tempLimitKnown = false;
@@ -1042,10 +1088,9 @@ private:
             cpu.fanIsPercent = false;
 
             cpu.hasClock = false;
-            if (ctFreqMhz > 0.0) {
-                cpu.clockGHz = ctFreqMhz / 1000.0;
-                cpu.hasClock = true;
-            } else if (pdhQuery && pdhPerf) {
+            // Prefer Windows' performance counter: unlike Core Temp's frozen
+            // frequency field it follows the actual clock (boost/idle changes).
+            if (pdhQuery && pdhPerf) {
                 if (PdhCollectQueryData(pdhQuery) == ERROR_SUCCESS) {
                     PDH_FMT_COUNTERVALUE v{};
                     if (PdhGetFormattedCounterValue(pdhPerf, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &v) == ERROR_SUCCESS &&
@@ -1057,6 +1102,10 @@ private:
                         }
                     }
                 }
+            }
+            if (!cpu.hasClock && ctFreqMhz > 0.0) {
+                cpu.clockGHz = ctFreqMhz / 1000.0;
+                cpu.hasClock = true;
             }
             if (!cpu.hasClock) {
                 if (auto fn = sensors::GetPowerInfoFn()) {

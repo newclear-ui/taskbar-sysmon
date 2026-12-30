@@ -113,7 +113,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1   # 
     `AMDFamily17`(SMN 온도, RAPL 전력), `LpcIO`(Nuvoton NCT679x 팬 tach, 슬롯 0/1 자동 탐색) → 공유 메모리로 위젯에 전달.
     **Core Temp 없이도 동작** (Core Temp는 보조 폴백으로만 사용).
     검증: 5800X3D(MSI X570, 슬롯 1 NCT6797D, TjMax 90°C) / 5600G(ASRock B550M, 슬롯 0 NCT6796DR, TjMax 95°C)
-  - CPU 사용률(`GetSystemTimes`), CPU 클럭(Core Temp 있으면 실측 주파수, 없으면 PDH)
+  - CPU 사용률(`GetSystemTimes`), CPU 클럭(Windows 성능 카운터 `% Processor Performance` 우선 → 실제 부스트/클럭 변화 반영.
+    Core Temp는 프로세스가 실행 중일 때만 폴백으로 사용하며, 종료 시 남는 공유 메모리 고정값은 무시)
   - GPU(NVIDIA NVML) 온도·사용률·클럭·전력·팬%. NVIDIA 등 지표가 없는 GPU(AMD/Intel iGPU)뿐이면 GPU 행 자동 숨김
 - **저부하** — 1초 주기, 값 변경 시에만 다시 그림, 외부 프로세스 호출 없음
 

@@ -140,6 +140,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   `WidgetsButton`/앱 아이콘을 일시적으로 못 찾으면 마지막 정상 좌표를 캐시해 사용하고, 캐시가
   없을 때도 날씨·위젯 영역(논리 176px)을 비워 둠 — MS 날씨 위젯 침범 방지 (작업표시줄 우클릭
   메뉴를 연 상태에서 위젯이 날씨 오른쪽에 그대로 유지되는 것 확인)
+- **센서 정확성 점검(2026-12-31)**:
+  - CPU 클럭이 Core Temp 종료 후에도 4.38GHz 고정으로 표시되던 문제 수정 — Core Temp 프로세스가 실행 중일 때만
+    공유 메모리를 사용하고(종료 시 매핑 해제), 클럭은 PDH `% Processor Performance`를 우선 사용.
+    검증: 부하에 따라 4.11 → 4.24GHz 변동, PDH 환산값과 일치
+  - CPU 온도·전력·팬은 `TaskbarSysMonSvc`(PawnIO RAPL/SMN/Super I/O) 값으로 표시(예: 54~73W, 부하 따라 변동)
+  - GPU 소비전력은 `nvidia-smi`(NVML)와 동일 API — RTX 3080 Ti에서 86~90W(P3, 메모리 5001MHz, util 20~30%)로
+    표시되며 nvidia-smi 실측값과 일치. (3080 Ti GDDR6X 메모리 클럭 유지 + 백그라운드 GPU 사용 때문)
 - **트레이 아이콘 + 설정 창 + About 창**: 우클릭 메뉴(설정/About/위젯 다시 시작/종료),
   설정 저장 즉시 반영, About 텍스트 전체 표시 확인
 - explorer.exe 재시작 시 에이전트가 새 PID에 자동 재주입 (5초 이내 복구)
