@@ -16,7 +16,7 @@ Windows 11 작업표시줄 안에 CPU·GPU 모니터 캡슐을 표시하는 경�
 
 ![windhawk left](docs/screenshots/windhawk-left.png)
 
-오른쪽 배치 — 앱 아이콘 그룹과 트레이 사이:
+오른쪽 배치 설정이지만 작업표시줄에 아이콘이 많아 오른쪽 슬롯이 좁은 경우 — 겹치지 않도록 왼쪽 슬롯으로 자동 폴백:
 
 ![windhawk right](docs/screenshots/windhawk-right.png)
 
