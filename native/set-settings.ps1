@@ -1,0 +1,44 @@
+# Change Taskbar SysMon v2 settings (applied live within ~1 second).
+# Only the parameters you pass are modified; everything else is left unchanged.
+# Settings live in HKCU\Software\TaskbarSysMon and are read by
+# TaskbarSysMonV2Widget.dll inside explorer.exe.
+param(
+    [ValidateSet('left', 'right')][string]$Placement,
+    [ValidateSet(1, 2)][int]$Lines = 0,
+    [ValidateSet(0, 1)][int]$ShowTemp = -1,
+    [ValidateSet(0, 1)][int]$ShowLoad = -1,
+    [ValidateSet(0, 1)][int]$ShowClock = -1,
+    [ValidateSet(0, 1)][int]$ShowPower = -1,
+    [ValidateSet(0, 1)][int]$ShowFan = -1,
+    [ValidateRange(0, 15)][int]$GpuIndex = -1,
+    [string]$ItemOrder,
+    [ValidateRange(1, 5)][int]$MinVisible = 0,
+    [ValidateRange(1, 10)][int]$RotateSeconds = 0
+)
+
+$key = 'HKCU:\Software\TaskbarSysMon'
+if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+
+function Set-Str([string]$name, [string]$value) {
+    Set-ItemProperty -Path $key -Name $name -Value $value -Type String
+}
+function Set-Int([string]$name, [int]$value) {
+    Set-ItemProperty -Path $key -Name $name -Value $value -Type DWord
+}
+
+if ($PSBoundParameters.ContainsKey('Placement')) { Set-Str 'placement' $Placement }
+if ($Lines -gt 0) { Set-Int 'lines' $Lines }
+if ($ShowTemp -ge 0) { Set-Int 'showTemp' $ShowTemp }
+if ($ShowLoad -ge 0) { Set-Int 'showLoad' $ShowLoad }
+if ($ShowClock -ge 0) { Set-Int 'showClock' $ShowClock }
+if ($ShowPower -ge 0) { Set-Int 'showPower' $ShowPower }
+if ($ShowFan -ge 0) { Set-Int 'showFan' $ShowFan }
+if ($GpuIndex -ge 0) { Set-Int 'gpuIndex' $GpuIndex }
+if ($PSBoundParameters.ContainsKey('ItemOrder')) { Set-Str 'itemOrder' $ItemOrder }
+if ($MinVisible -gt 0) { Set-Int 'minVisible' $MinVisible }
+if ($RotateSeconds -gt 0) { Set-Int 'rotateSeconds' $RotateSeconds }
+
+Get-ItemProperty -Path $key |
+    Select-Object placement, lines, showTemp, showLoad, showClock, showPower, showFan,
+                  gpuIndex, itemOrder, minVisible, rotateSeconds |
+    Format-List | Out-String

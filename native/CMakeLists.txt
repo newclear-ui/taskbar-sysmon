@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.20)
+project(TaskbarSysMonV2 VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(COMMON_DEFS UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000008)
+set(COMMON_OPTS /W3 /utf-8 /permissive-)
+
+# Injected into explorer.exe by TaskbarSysMonV2Agent.exe; hosts the widget DLL.
+add_library(TaskbarSysMonV2Bootstrap SHARED bootstrap/TaskbarSysMonV2Bootstrap.cpp)
+target_compile_definitions(TaskbarSysMonV2Bootstrap PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonV2Bootstrap PRIVATE ${COMMON_OPTS})
+
+# Native port of the Windhawk mod widget (loaded by the bootstrap inside explorer.exe).
+add_library(TaskbarSysMonV2Widget SHARED widget/TaskbarSysMonWidget.cpp)
+target_compile_definitions(TaskbarSysMonV2Widget PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonV2Widget PRIVATE ${COMMON_OPTS})
+target_link_libraries(TaskbarSysMonV2Widget PRIVATE
+    gdiplus pdh ole32 oleaut32 uiautomationcore dxgi user32 gdi32 shell32 advapi32)
+
+# Per-user supervisor: injects the bootstrap into the shell explorer process.
+add_executable(TaskbarSysMonV2Agent WIN32 agent/TaskbarSysMonV2Agent.cpp)
+target_compile_definitions(TaskbarSysMonV2Agent PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonV2Agent PRIVATE ${COMMON_OPTS})
+target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 advapi32)

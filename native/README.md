@@ -1,0 +1,122 @@
+# Taskbar SysMon v2 — 네이티브 구현 (Windhawk 없음)
+
+v2는 v1(Windhawk 모드, [`../windhawk/`](../windhawk/README.md))의 기능을 **Windhawk 없이**
+직접 Windows 셸(`explorer.exe`)에 구현한 버전입니다. v1 소스·설정은 그대로 보존되어 있으며
+아래 전환 스크립트로 언제든 오갈 수 있습니다.
+
+## 구성
+
+| 파일 | 역할 |
+|---|---|
+| `agent/TaskbarSysMonV2Agent.cpp` → `TaskbarSysMonV2Agent.exe` | 사용자 세션 상주 감시자. 테스트 작업표시줄 창(`Shell_TrayWnd`)을 소유한 `explorer.exe` PID를 찾아 `TaskbarSysMonV2Bootstrap.dll`을 주입(`CreateRemoteThread` + `LoadLibraryW`)하고, explorer가 재시작되면 자동으로 다시 주입합니다. 트레이/콘솔 창 없음. |
+| `bootstrap/TaskbarSysMonV2Bootstrap.cpp` → `TaskbarSysMonV2Bootstrap.dll` | explorer 프로세스 안에 상주하는 작은 로더. 같은 폴더의 `TaskbarSysMonV2Widget.dll`을 로드해 위젯 스레드를 실행하고, 업데이트(`.new` 파일/Reload 이벤트) 시 explorer 재시작 없이 위젯만 다시 로드합니다. |
+| `widget/TaskbarSysMonWidget.cpp` → `TaskbarSysMonV2Widget.dll` | v1 Windhawk 모드(`windhawk/taskbar-sysmon.wh.cpp`)의 렌더러·센서·앵커 로직을 그대로 포팅한 위젯. explorer 프로세스 안에서 `CreateWindowInBand(..., ZBID_IMMERSIVE_NOTIFICATION)`로 작업표시줄 밴드에 레이어드 창을 만들고 그립니다. |
+| `install-v2.ps1` | v2 설치/전환(관리자). 파일 복사, 설정 시드, 자동 시작 등록, v1 Windhawk 모드 비활성화, 에이전트 시작. |
+| `restore-v1.ps1` | v2 중지·자동 시작 제거 후 v1 Windhawk 모드 재활성화(관리자). |
+| `set-settings.ps1` | v2 설정 변경(즉시 반영). |
+
+공통 센서 서비스 [`../service/`](../service/README.md)(`TaskbarSysMonSvc` + PawnIO)를 v1과
+동일하게 사용합니다. v2 위젯은 `Global\TaskbarSysMonSensors_v1` 공유 메모리에서 CPU 온도·전력·팬 RPM을
+읽고, GPU는 NVML, CPU 사용률은 `GetSystemTimes`, 클럭은 Core Temp/PDH를 사용합니다.
+
+```
+explorer.exe (셸, 같은 사용자 권한)
+ ├─ TaskbarSysMonV2Bootstrap.dll   ← TaskbarSysMonV2Agent.exe 가 주입/재주입
+ │   └─ TaskbarSysMonV2Widget.dll  ← CreateWindowInBand(ZBID_IMMERSIVE_NOTIFICATION)
+ │        ├─ HKCU\Software\TaskbarSysMon 설정 1초마다 재읽기
+ │        ├─ UIA/작업표시줄 앵커 → 좌/우 슬롯 배치
+ │        └─ Global\TaskbarSysMonSensors_v1 ← TaskbarSysMonSvc (PawnIO)
+ └─ (v1 비활성화 상태: Windhawk 모드 Disabled=1)
+```
+
+## 빌드
+
+요구: Windows 11 x64, Visual Studio(Build Tools) C++ + Windows SDK, CMake ≥ 3.20.
+
+```powershell
+cmake -S native -B native\build -A x64
+cmake --build native\build --config Release
+```
+
+산출물 (`native\build\Release\`): `TaskbarSysMonV2Agent.exe`, `TaskbarSysMonV2Bootstrap.dll`,
+`TaskbarSysMonV2Widget.dll`.
+
+## 설치 / 전환
+
+관리자 PowerShell에서:
+
+```powershell
+# v2 설치 (v1 Windhawk 모드는 자동 비활성화, 파일·설정은 보존)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1
+
+# v1(Windhawk)로 되돌리기
+powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
+```
+
+`install-v2.ps1` 동작:
+1. 실행 중인 v2 에이전트/위젯 중지
+2. `C:\Program Files\TaskbarSysMon\v2\`로 3개 바이너리 복사
+3. `HKCU\Software\TaskbarSysMon` 설정이 없으면 v1 Windhawk 설정에서 시드 (또는 기본값)
+4. `HKCU\...\Run`에 `"C:\Program Files\TaskbarSysMon\v2\TaskbarSysMonV2Agent.exe" run` 등록
+5. v1 Windhawk 모드 `Disabled=1` + Windhawk 서비스 재시작 (`-KeepV1`로 유지 가능)
+6. 에이전트 시작 → explorer 주입 → 위젯 로드 확인
+
+> `TaskbarSysMonV2Bootstrap.dll`은 explorer가 로드 중이면 파일 교체가 불가능합니다.
+> 업데이트 시 "Could not replace TaskbarSysMonV2Bootstrap.dll" 경고가 나오면 explorer를 한 번
+> 재시작(또는 재부팅)하면 새 부트스트랩이 주입됩니다. 위젯 DLL은 `.new` + reload로 무재시작 교체됩니다.
+
+## 설정
+
+`HKCU\Software\TaskbarSysMon` (v1의 Windhawk 레지스트리와 동일한 이름/의미). 위젯이 1초마다
+다시 읽으므로 즉시 반영됩니다.
+
+```powershell
+.\native\set-settings.ps1 -Placement left      # left | right
+.\native\set-settings.ps1 -Lines 1             # 1 | 2
+.\native\set-settings.ps1 -ShowFan 0           # 항목 on/off (0/1)
+.\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
+.\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
+.\native\set-settings.ps1 -GpuIndex 0
+```
+
+기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan`,
+`minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`.
+
+## 로그
+
+`%LOCALAPPDATA%\TaskbarSysMon\`:
+- `v2-agent.log` — 주입/재주입/감시자 이벤트
+- `v2-bootstrap.log` — 위젯 로드/재로드
+- `v2-widget.log` — 창 생성, 슬롯 배치(`CreateWindowInBand succeeded` 등)
+
+## 에이전트 명령 (개발용)
+
+`TaskbarSysMonV2Agent.exe <명령>`: `run`(감시자, 자동 시작), `inject`, `reload`, `unload`, `wake`,
+`stop`, `status`. 위젯 DLL 업데이트는 `TaskbarSysMonV2Widget.dll.new`을 같은 폴더에 두고
+`reload`(또는 Reload 이벤트)를 보내면 explorer 재시작 없이 교체됩니다.
+
+## 검증한 기능 (v2, 실제 실행 확인)
+
+- explorer.exe 주입 + `CreateWindowInBand(ZBID_IMMERSIVE_NOTIFICATION)` 표시 (Windhawk 미사용)
+- 왼쪽 배치(5열 전체), 오른쪽 배치(좁은 슬롯에서 자동 접기 + 회전), `-Placement` 변경 라이브 반영
+- 2줄 / 1줄, 항목 표시 on/off, `itemOrder` 순서 변경
+- 좁은 슬롯 접기 + 회전 (`rotateSeconds=2`, 2초마다 클럭→전력→팬 순환 확인)
+- PawnIO 서비스 연동: CPU 온도·패키지 전력·팬 RPM (Core Temp 없이)
+- 동적 색상(온도 70°C 시 앰버), 클릭 통과, 1초 폴링
+- explorer.exe 재시작 시 에이전트가 새 PID에 자동 재주입 (5초 이내 복구)
+- v2 → v1 → v2 전환 (`restore-v1.ps1` / `install-v2.ps1`) 동작, 전환 후 위젯 재개
+
+## 제한
+
+- v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창. CPU 센서는 AMD Ryzen +
+  Nuvoton NCT679x 기준, AMD/Intel GPU 센서는 미구현.
+- v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하는 방식이라 일부 보안 소프트웨어/정책 환경에서는
+  차단될 수 있습니다. (외부 네트워크 통신 없음, 파일은 `C:\Program Files\TaskbarSysMon\v2\`)
+- 에이전트는 로그온 시 `HKCU\...\Run`으로 시작합니다. v2를 완전히 제거하려면 `restore-v1.ps1` 실행 후
+  `C:\Program Files\TaskbarSysMon\v2\`를 정리하면 됩니다(파일 삭제는 수동).
+
+## 라이선스
+
+- `native/` 코드: MIT
+- 위젯 코드는 `windhawk/taskbar-sysmon.wh.cpp`(v1, MIT)와 MIT 라이선스 Windhawk 모드
+  "Taskbar Network Speed Indicator"(Narayan)의 `CreateWindowInBand` 패턴을 기반으로 합니다.

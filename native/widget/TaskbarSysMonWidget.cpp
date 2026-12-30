@@ -1,0 +1,2006 @@
+// Taskbar SysMon v2 — TaskbarSysMonV2Widget.dll
+//
+// Native port of the Windhawk mod `windhawk/taskbar-sysmon.wh.cpp` (v1). It is
+// loaded by TaskbarSysMonV2Bootstrap.dll inside the shell's explorer.exe process
+// (no Windhawk involved) and creates the same layered capsule in the taskbar's
+// DWM immersive band via CreateWindowInBand(ZBID_IMMERSIVE_NOTIFICATION).
+//
+// Differences from v1:
+//  - Settings come from HKCU\Software\TaskbarSysMon (polled every second, applied live).
+//  - Logging goes to %LOCALAPPDATA%\TaskbarSysMon\v2-widget.log.
+//  - CPU temp/power/fan RPM still come from TaskbarSysMonSvc via shared memory
+//    (Global\TaskbarSysMonSensors_v1); Core Temp remains a fallback.
+//  - Started via exported TaskbarSysMonWidgetThread() instead of Windhawk entry points.
+//
+// Based on the MIT-licensed Windhawk mod "Taskbar Network Speed Indicator" by Narayan
+// for the "mods as tools" launcher pattern and CreateWindowInBand usage.
+
+#include <windows.h>
+#include <objbase.h>
+#include <objidl.h>
+#include <oleauto.h>
+#include <shellapi.h>
+#include <gdiplus.h>
+#include <pdh.h>
+#include <pdhmsg.h>
+#include <dxgi.h>
+#include <uiautomationclient.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+using namespace Gdiplus;
+
+namespace {
+
+// ============================================================================
+// GUIDs (defined locally so the mod does not depend on ole32/uuid import libs)
+// ============================================================================
+const GUID kIID_IDXGIFactory1 = {0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
+const GUID kCLSID_CUIAutomation = {0xff48dba4, 0x60ef, 0x4201, {0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}};
+const GUID kIID_IUIAutomation = {0x30cbe57d, 0xd9d0, 0x452a, {0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}};
+
+// ============================================================================
+// v2 native logging (independent of Windhawk)
+// ============================================================================
+std::wstring V2LogFilePath() {
+    wchar_t dir[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    std::wstring base = std::wstring(dir) + L"\\TaskbarSysMon";
+    CreateDirectoryW(base.c_str(), nullptr);
+    return base + L"\\v2-widget.log";
+}
+
+void V2Log(const wchar_t* fmt, ...) {
+    std::wstring path = V2LogFilePath();
+    if (path.empty()) return;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    fwprintf(f, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [pid=%lu] ",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+             GetCurrentProcessId());
+    va_list ap;
+    va_start(ap, fmt);
+    vfwprintf(f, fmt, ap);
+    va_end(ap);
+    fputws(L"\n", f);
+    fclose(f);
+}
+
+// ============================================================================
+// Settings
+// ============================================================================
+struct Settings {
+    std::wstring placement = L"left";
+    int lines = 2;
+    bool showTemp = true;
+    bool showLoad = true;
+    bool showClock = true;
+    bool showPower = true;
+    bool showFan = true;
+    int gpuIndex = 0;
+    std::wstring itemOrder = L"temp,load,clock,power,fan";
+    int minVisible = 2;
+    int rotateSeconds = 2;
+};
+
+struct Config {
+    int placement = 1; // 0 = left, 1 = right
+    int lines = 2;
+    bool showTemp = true;
+    bool showLoad = true;
+    bool showClock = true;
+    bool showPower = true;
+    bool showFan = true;
+    int gpuIndex = 0;
+    std::wstring itemOrder;
+    int minVisible = 2;
+    int rotateSeconds = 2;
+};
+
+std::mutex g_settingsMutex;
+Settings g_settings;
+
+Settings GetSettings() {
+    std::lock_guard<std::mutex> lock(g_settingsMutex);
+    return g_settings;
+}
+
+void LoadSettings() {
+    Settings s;
+    HKEY key = nullptr;
+    bool haveKey = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\TaskbarSysMon", 0, KEY_READ, &key) == ERROR_SUCCESS;
+    auto readInt = [&](const wchar_t* name, int def) -> int {
+        if (!haveKey) return def;
+        DWORD type = 0, data = 0, cb = sizeof(data);
+        LONG rc = RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(&data), &cb);
+        if (rc == ERROR_SUCCESS && type == REG_DWORD) return static_cast<int>(data);
+        if (rc == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            wchar_t buf[64] = {};
+            DWORD bcb = sizeof(buf), btype = 0;
+            if (RegQueryValueExW(key, name, nullptr, &btype, reinterpret_cast<LPBYTE>(buf), &bcb) == ERROR_SUCCESS)
+                return _wtoi(buf);
+        }
+        return def;
+    };
+    auto readStr = [&](const wchar_t* name, const wchar_t* def) -> std::wstring {
+        if (!haveKey) return def;
+        wchar_t buf[1024] = {};
+        DWORD bcb = sizeof(buf), type = 0;
+        if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &bcb) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            buf[ARRAYSIZE(buf) - 1] = 0;
+            return buf;
+        }
+        return def;
+    };
+    s.placement = readStr(L"placement", L"left");
+    if (s.placement != L"left") s.placement = L"right";
+    s.lines = readInt(L"lines", 2) == 1 ? 1 : 2;
+    s.showTemp = readInt(L"showTemp", 1) != 0;
+    s.showLoad = readInt(L"showLoad", 1) != 0;
+    s.showClock = readInt(L"showClock", 1) != 0;
+    s.showPower = readInt(L"showPower", 1) != 0;
+    s.showFan = readInt(L"showFan", 1) != 0;
+    if (!(s.showTemp || s.showLoad || s.showClock || s.showPower || s.showFan)) s.showTemp = true;
+    s.gpuIndex = std::max(0, readInt(L"gpuIndex", 0));
+    s.itemOrder = readStr(L"itemOrder", L"temp,load,clock,power,fan");
+    if (s.itemOrder.empty()) s.itemOrder = L"temp,load,clock,power,fan";
+    int mv = readInt(L"minVisible", 2);
+    s.minVisible = (mv <= 0) ? 2 : std::clamp(mv, 1, 5);
+    int rs = readInt(L"rotateSeconds", 2);
+    s.rotateSeconds = (rs <= 0) ? 2 : std::clamp(rs, 1, 10);
+    if (haveKey) RegCloseKey(key);
+    std::lock_guard<std::mutex> lock(g_settingsMutex);
+    g_settings = s;
+}
+
+std::vector<int> BuildOrder(const Config& cfg) {
+    struct Entry { const wchar_t* name; int idx; bool enabled; };
+    const Entry all[5] = {
+        {L"temp", 0, cfg.showTemp},
+        {L"load", 1, cfg.showLoad},
+        {L"clock", 2, cfg.showClock},
+        {L"power", 3, cfg.showPower},
+        {L"fan", 4, cfg.showFan},
+    };
+    std::vector<int> order;
+    auto addToken = [&](const std::wstring& tok) {
+        if (tok.empty()) return;
+        for (const auto& a : all) {
+            if (a.enabled && _wcsicmp(tok.c_str(), a.name) == 0 &&
+                std::find(order.begin(), order.end(), a.idx) == order.end()) {
+                order.push_back(a.idx);
+                break;
+            }
+        }
+    };
+    std::wstring tok;
+    for (wchar_t ch : cfg.itemOrder) {
+        if (ch == L',' || ch == L';' || iswspace(ch)) {
+            addToken(tok);
+            tok.clear();
+        } else {
+            tok.push_back(ch);
+        }
+    }
+    addToken(tok);
+    for (const auto& a : all) {
+        if (a.enabled && std::find(order.begin(), order.end(), a.idx) == order.end()) order.push_back(a.idx);
+    }
+    if (order.empty()) order.push_back(0);
+    return order;
+}
+
+// ============================================================================
+// Metrics model
+// ============================================================================
+struct DeviceMetrics {
+    bool present = false;
+    std::wstring name;
+    bool hasTemp = false;
+    double temp = 0.0;
+    double tempLimit = 85.0;
+    bool tempLimitKnown = false;
+    bool hasLoad = false;
+    double load = 0.0;
+    bool hasClock = false;
+    double clockGHz = 0.0;
+    bool hasPower = false;
+    double power = 0.0;
+    double powerLimit = 0.0;
+    bool powerLimitKnown = false;
+    bool hasFan = false;
+    double fan = 0.0;
+    bool fanIsPercent = false;
+};
+
+// ============================================================================
+// Renderer (same capsule design as the standalone build)
+// ============================================================================
+enum class Level { Neutral, Good, Warn, High, Critical };
+
+struct RenderData {
+    Config cfg;
+    DeviceMetrics cpu;
+    DeviceMetrics gpu;
+    int gpuCount = 0;
+    int gpuSelected = 0;
+    double scale = 1.0;
+    bool lightTaskbar = false;
+    std::vector<int> cols; // display columns: 0..4 = metric, 5 = rotating lower-priority cell
+    int rotateMetric = 0;
+    int rotateWidth = 60;
+    int colW[5] = {38, 30, 52, 40, 36}; // temp, load, clock, power, fan (logical px)
+};
+
+const int kPadL2 = 4, kPadR2 = 4, kLabelW = 44, kGap2 = 5;
+const int kPadL1 = 4, kPadR1 = 4;
+const int kHeight2 = 44;
+const int kHeight1 = 32;
+
+struct Rgb { BYTE r, g, b; };
+struct Palette {
+    Rgb mint, amber, orange, red, neutral, dim, label, cpuLab, gpuLab;
+    BYTE unitAlpha;
+};
+const Palette kPaletteDark{
+    {0x46, 0xE3, 0xB7}, {0xFF, 0xCB, 0x61}, {0xFF, 0x9A, 0x62}, {0xFF, 0x61, 0x88},
+    {0xF2, 0xF6, 0xFF}, {0x9A, 0xA6, 0xB8}, {0xF5, 0xF8, 0xFF},
+    {0x8F, 0xD3, 0xFF}, {0xC9, 0xB8, 0xFF}, 178
+};
+const Palette kPaletteLight{
+    {0x0B, 0x8F, 0x6F}, {0xA8, 0x62, 0x00}, {0xC2, 0x41, 0x0C}, {0xC8, 0x1E, 0x4F},
+    {0x1F, 0x29, 0x37}, {0x6B, 0x72, 0x80}, {0x14, 0x1A, 0x22},
+    {0x0B, 0x67, 0xB2}, {0x6D, 0x28, 0xD9}, 173
+};
+
+Rgb LevelRgb(Level l, const Palette& pal) {
+    switch (l) {
+        case Level::Good: return pal.mint;
+        case Level::Warn: return pal.amber;
+        case Level::High: return pal.orange;
+        case Level::Critical: return pal.red;
+        default: return pal.neutral;
+    }
+}
+
+Color MakeColor(const Rgb& c, BYTE a = 255) { return Color(a, c.r, c.g, c.b); }
+
+struct Cell {
+    std::wstring num;
+    std::wstring unit;
+    Level level = Level::Neutral;
+    bool missing = true;
+};
+
+double TempRatio(const DeviceMetrics& m) {
+    if (!m.hasTemp) return 0.0;
+    double limit = (m.tempLimitKnown && m.tempLimit > 0.0) ? m.tempLimit : (m.fanIsPercent ? 85.0 : 90.0);
+    return m.temp / limit;
+}
+
+Level TempLevel(const DeviceMetrics& m) {
+    if (!m.hasTemp) return Level::Neutral;
+    double r = TempRatio(m);
+    if (r > 0.92) return Level::Critical;
+    if (r >= 0.85) return Level::High;
+    if (r >= 0.75) return Level::Warn;
+    return Level::Good;
+}
+
+Level LoadLevel(const DeviceMetrics& m) {
+    if (!m.hasLoad) return Level::Neutral;
+    if (m.load >= 90.0) return Level::Critical;
+    if (m.load >= 70.0) return Level::Warn;
+    return Level::Good;
+}
+
+Level PowerLevel(const DeviceMetrics& m) {
+    if (!m.hasPower || !m.powerLimitKnown || m.powerLimit <= 0.0) return Level::Neutral;
+    double r = m.power / m.powerLimit;
+    if (r >= 0.90) return Level::Critical;
+    if (r >= 0.70) return Level::Warn;
+    return Level::Good;
+}
+
+Level FanLevel(const DeviceMetrics& m) {
+    if (!m.hasFan) return Level::Neutral;
+    if (m.hasTemp && TempRatio(m) >= 0.85 && m.fan < 0.5) return Level::Critical;
+    return Level::Neutral;
+}
+
+std::wstring FmtInt(double v) {
+    wchar_t b[32];
+    swprintf(b, 32, L"%d", static_cast<int>(std::llround(v)));
+    return b;
+}
+
+std::wstring FmtClock(double ghz) {
+    wchar_t b[32];
+    swprintf(b, 32, L"%.2f", ghz);
+    return b;
+}
+
+void BuildCells(const DeviceMetrics& m, Cell out[5]) {
+    if (m.hasTemp && m.temp > -40.0 && m.temp < 200.0) {
+        out[0] = {FmtInt(m.temp), L"°C", TempLevel(m), false};
+    } else {
+        out[0] = {L"—", L"", Level::Neutral, true};
+    }
+    if (m.hasLoad) {
+        out[1] = {FmtInt(m.load), L"%", LoadLevel(m), false};
+    } else {
+        out[1] = {L"—", L"", Level::Neutral, true};
+    }
+    if (m.hasClock && m.clockGHz > 0.0) {
+        out[2] = {FmtClock(m.clockGHz), L"GHz", Level::Neutral, false};
+    } else {
+        out[2] = {L"—", L"", Level::Neutral, true};
+    }
+    if (m.hasPower && m.power > 0.0) {
+        out[3] = {FmtInt(m.power), L"W", PowerLevel(m), false};
+    } else {
+        out[3] = {L"—", L"", Level::Neutral, true};
+    }
+    if (m.hasFan) {
+        out[4] = {FmtInt(m.fan), m.fanIsPercent ? L"%" : L"RPM", FanLevel(m), false};
+    } else {
+        out[4] = {L"—", L"", Level::Neutral, true};
+    }
+}
+
+struct Layout {
+    int pw = 0, ph = 0;
+    int logicalW = 0, logicalH = 0;
+    bool twoLine = true;
+    std::vector<int> cols; // 0..4 metric, 5 rotating cell
+    std::vector<int> colW; // logical column widths (2-line)
+    int rotMetric = 0;
+    struct Seg { float x = 0, w = 0; };
+    std::vector<Seg> g1, g2;
+    float sepX = 0;
+};
+
+float AscentPx(Font& f) {
+    FontFamily fam;
+    if (f.GetFamily(&fam) != Ok) return f.GetSize() * 0.8f;
+    UINT16 em = fam.GetEmHeight(f.GetStyle());
+    UINT16 asc = fam.GetCellAscent(f.GetStyle());
+    if (em == 0) return f.GetSize() * 0.8f;
+    return f.GetSize() * static_cast<float>(asc) / static_cast<float>(em);
+}
+
+float MeasureW(Graphics& g, const std::wstring& s, Font& f) {
+    if (s.empty()) return 0.0f;
+    RectF r;
+    g.MeasureString(s.c_str(), static_cast<INT>(s.size()), &f, PointF(0, 0), StringFormat::GenericTypographic(), &r);
+    return r.Width;
+}
+
+void DrawTextBaseline(Graphics& g, const std::wstring& s, Font& f, const Color& col, float x, float baselineY) {
+    if (s.empty()) return;
+    SolidBrush br(col);
+    g.DrawString(s.c_str(), static_cast<INT>(s.size()), &f, PointF(x, baselineY - AscentPx(f)),
+                 StringFormat::GenericTypographic(), &br);
+}
+
+void AddRoundRect(GraphicsPath& path, float x, float y, float w, float h, float r) {
+    if (r > h / 2) r = h / 2;
+    if (r > w / 2) r = w / 2;
+    float d = r * 2;
+    path.AddArc(x, y, d, d, 180, 90);
+    path.AddArc(x + w - d, y, d, d, 270, 90);
+    path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+    path.AddArc(x, y + h - d, d, d, 90, 90);
+    path.CloseFigure();
+}
+
+void DrawCpuIcon(Graphics& g, float x, float y, float size, const Rgb& rgb) {
+    float u = size / 16.0f;
+    Pen pen(MakeColor(rgb), 1.35f * u);
+    pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+    GraphicsPath rect;
+    AddRoundRect(rect, x + 3.2f * u, y + 3.2f * u, 9.6f * u, 9.6f * u, 1.6f * u);
+    g.DrawPath(&pen, &rect);
+    SolidBrush fill(MakeColor(rgb));
+    GraphicsPath inner;
+    AddRoundRect(inner, x + 6.0f * u, y + 6.0f * u, 4.0f * u, 4.0f * u, 0.7f * u);
+    g.FillPath(&fill, &inner);
+    const float pins[][4] = {
+        {6, 1.6f, 6, 3.2f}, {10, 1.6f, 10, 3.2f},
+        {6, 12.8f, 6, 14.4f}, {10, 12.8f, 10, 14.4f},
+        {1.6f, 6, 3.2f, 6}, {1.6f, 10, 3.2f, 10},
+        {12.8f, 6, 14.4f, 6}, {12.8f, 10, 14.4f, 10}
+    };
+    for (auto& p : pins) g.DrawLine(&pen, x + p[0] * u, y + p[1] * u, x + p[2] * u, y + p[3] * u);
+}
+
+void DrawGpuIcon(Graphics& g, float x, float y, float w, float h, const Rgb& rgb) {
+    float ux = w / 18.0f, uy = h / 14.0f;
+    float u = std::min(ux, uy);
+    Pen pen(MakeColor(rgb), 1.35f * u);
+    pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+    GraphicsPath rect;
+    AddRoundRect(rect, x + 2.0f * ux, y + 2.4f * uy, 14.0f * ux, 9.2f * uy, 1.8f * u);
+    g.DrawPath(&pen, &rect);
+    g.DrawEllipse(&pen, x + 4.6f * ux, y + 4.8f * uy, 4.4f * u, 4.4f * u);
+    g.DrawLine(&pen, x + 11.6f * ux, y + 5.2f * uy, x + 14.2f * ux, y + 5.2f * uy);
+    g.DrawLine(&pen, x + 11.6f * ux, y + 7.0f * uy, x + 14.2f * ux, y + 7.0f * uy);
+    g.DrawLine(&pen, x + 11.6f * ux, y + 8.8f * uy, x + 14.2f * ux, y + 8.8f * uy);
+    g.DrawLine(&pen, x + 5.0f * ux, y + 11.6f * uy, x + 5.0f * ux, y + 13.0f * uy);
+    g.DrawLine(&pen, x + 9.2f * ux, y + 11.6f * uy, x + 9.2f * ux, y + 13.0f * uy);
+    g.DrawLine(&pen, x + 13.0f * ux, y + 11.6f * uy, x + 13.0f * ux, y + 13.0f * uy);
+}
+
+class CapsuleRenderer {
+public:
+    CapsuleRenderer() {}
+    ~CapsuleRenderer() { Destroy(); }
+
+    void Measure(const RenderData& d, int* pw, int* ph) {
+        Prepare(d);
+        if (pw) *pw = layout_.pw;
+        if (ph) *ph = layout_.ph;
+    }
+
+    bool Present(HWND hwnd, const RenderData& d, int x, int y) {
+        Prepare(d);
+        const int pw = layout_.pw, ph = layout_.ph;
+        if (pw <= 0 || ph <= 0) return false;
+        bool needScale = (sig_ != drawnSig_) || !bmp_ || surfW_ != pw || surfH_ != ph;
+        if (needScale) {
+            if (!EnsureSurface(pw, ph)) return false;
+            Draw(d);
+            drawnSig_ = sig_;
+        }
+        if (!needScale && presented_ && lastX_ == x && lastY_ == y) return true;
+        if (!memDC_) return false;
+        POINT ptDst{x, y};
+        SIZE sz{pw, ph};
+        POINT ptSrc{0, 0};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        BOOL ok = UpdateLayeredWindow(hwnd, nullptr, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+        if (ok) {
+            presented_ = true;
+            lastX_ = x;
+            lastY_ = y;
+        }
+        return ok != FALSE;
+    }
+
+    void Destroy() {
+        delete bmp_;
+        bmp_ = nullptr;
+        if (memDC_ && hOld_) { SelectObject(memDC_, hOld_); hOld_ = nullptr; }
+        if (hDib_) { DeleteObject(hDib_); hDib_ = nullptr; }
+        if (memDC_) { DeleteDC(memDC_); memDC_ = nullptr; }
+        surfW_ = surfH_ = 0;
+        presented_ = false;
+        drawnSig_.clear();
+        lastX_ = lastY_ = INT_MIN;
+    }
+
+private:
+    HDC memDC_ = nullptr;
+    HBITMAP hDib_ = nullptr;
+    HGDIOBJ hOld_ = nullptr;
+    Gdiplus::Bitmap* bmp_ = nullptr;
+    int surfW_ = 0, surfH_ = 0;
+    int lastX_ = INT_MIN, lastY_ = INT_MIN;
+    bool presented_ = false;
+    std::wstring drawnSig_;
+
+    Cell cellsCpu_[5], cellsGpu_[5];
+    std::wstring labelCpu_ = L"CPU", labelGpu_ = L"GPU";
+    Layout layout_;
+    std::wstring sig_;
+
+    bool EnsureSurface(int w, int h) {
+        if (bmp_ && surfW_ == w && surfH_ == h) return true;
+        Destroy();
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        HDC screen = GetDC(nullptr);
+        memDC_ = CreateCompatibleDC(screen);
+        ReleaseDC(nullptr, screen);
+        if (!memDC_) return false;
+        void* bits = nullptr;
+        hDib_ = CreateDIBSection(memDC_, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!hDib_ || !bits) { Destroy(); return false; }
+        hOld_ = SelectObject(memDC_, hDib_);
+        bmp_ = new Gdiplus::Bitmap(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+        if (!bmp_ || bmp_->GetLastStatus() != Ok) { Destroy(); return false; }
+        surfW_ = w;
+        surfH_ = h;
+        presented_ = false;
+        return true;
+    }
+
+    void Prepare(const RenderData& d) {
+        BuildCells(d.cpu, cellsCpu_);
+        BuildCells(d.gpu, cellsGpu_);
+        labelCpu_ = L"CPU";
+        if (d.gpuCount > 1 && d.gpuSelected >= 0) {
+            wchar_t b[16];
+            swprintf(b, 16, L"GPU%d", d.gpuSelected + 1);
+            labelGpu_ = b;
+        } else {
+            labelGpu_ = L"GPU";
+        }
+
+        Layout lo;
+        lo.twoLine = (d.cfg.lines != 1);
+        lo.cols = d.cols;
+        if (lo.cols.empty()) lo.cols.push_back(0);
+        lo.rotMetric = std::clamp(d.rotateMetric, 0, 4);
+
+        double s = d.scale > 0.25 ? d.scale : 1.0;
+
+        if (lo.twoLine) {
+            lo.logicalH = kHeight2;
+            int w = kPadL2 + kLabelW + kGap2;
+            lo.colW.clear();
+            for (size_t i = 0; i < lo.cols.size(); ++i) {
+                int ci = lo.cols[i];
+                int cw = (ci < 5) ? d.colW[ci] : d.rotateWidth;
+                lo.colW.push_back(cw);
+                w += cw;
+                if (i + 1 < lo.cols.size()) w += kGap2;
+            }
+            w += kPadR2;
+            lo.logicalW = w;
+            lo.pw = static_cast<int>(std::lround(w * s));
+            lo.ph = static_cast<int>(std::lround(lo.logicalH * s));
+        } else {
+            lo.logicalH = kHeight1;
+            Bitmap scratch(1, 1, PixelFormat32bppPARGB);
+            Graphics g(&scratch);
+            g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+            FontFamily fam(L"Segoe UI");
+            const float fTemp = 16.0f * (float)s, fLoad = 14.5f * (float)s, fClock = 13.0f * (float)s,
+                        fPower = 13.5f * (float)s, fFan = 12.5f * (float)s, fUnit = 8.0f * (float)s,
+                        fLabel = 9.0f * (float)s;
+            Font numFonts[5] = {
+                Font(&fam, fTemp, FontStyleBold, UnitPixel),
+                Font(&fam, fLoad, FontStyleBold, UnitPixel),
+                Font(&fam, fClock, FontStyleBold, UnitPixel),
+                Font(&fam, fPower, FontStyleBold, UnitPixel),
+                Font(&fam, fFan, FontStyleBold, UnitPixel)
+            };
+            Font unitFont(&fam, fUnit, FontStyleBold, UnitPixel);
+            Font labelFont(&fam, fLabel, FontStyleBold, UnitPixel);
+            float unitGap = 1.4f * (float)s;
+            float innerGap = 4.0f * (float)s;
+            float iconW = 13.0f * (float)s;
+            float iconGap = 2.5f * (float)s;
+            const float rotCellW = d.rotateWidth * (float)s;
+
+            auto buildGroup = [&](const std::wstring& label, const Cell* cells, std::vector<Layout::Seg>& segs, float startX) -> float {
+                segs.clear();
+                float lw = iconW + iconGap + MeasureW(g, label, labelFont);
+                segs.push_back({startX, lw});
+                float cur = startX + lw;
+                for (size_t i = 0; i < lo.cols.size(); ++i) {
+                    int ci = lo.cols[i];
+                    const Cell& c = cells[(ci < 5) ? ci : lo.rotMetric];
+                    float w;
+                    if (ci < 5) {
+                        w = MeasureW(g, c.num, numFonts[ci]);
+                        if (!c.unit.empty()) w += unitGap + MeasureW(g, c.unit, unitFont);
+                    } else {
+                        w = rotCellW;
+                    }
+                    cur += innerGap;
+                    segs.push_back({cur, w});
+                    cur += w;
+                }
+                return cur - startX;
+            };
+
+            float padL = kPadL1 * (float)s, padR = kPadR1 * (float)s, sepGap = 8.0f * (float)s;
+            std::vector<Layout::Seg> g1, g2;
+            float w1 = buildGroup(labelCpu_, cellsCpu_, g1, 0.0f);
+            float w2 = buildGroup(labelGpu_, cellsGpu_, g2, 0.0f);
+            float total = padL + w1 + sepGap + 1.0f * (float)s + sepGap + w2 + padR;
+            lo.pw = static_cast<int>(std::ceil(total));
+            lo.ph = static_cast<int>(std::lround(lo.logicalH * s));
+            lo.sepX = padL + w1 + sepGap;
+            buildGroup(labelCpu_, cellsCpu_, lo.g1, padL);
+            buildGroup(labelGpu_, cellsGpu_, lo.g2, lo.sepX + 1.0f * (float)s + sepGap);
+            lo.logicalW = static_cast<int>(std::lround(lo.pw / s));
+        }
+        layout_ = lo;
+
+        std::wstring sg;
+        sg.reserve(256);
+        auto addCell = [&](const Cell& c) {
+            sg += c.num; sg += L'|'; sg += c.unit; sg += L'|';
+            sg += static_cast<wchar_t>(L'0' + static_cast<int>(c.level));
+            sg += c.missing ? L'1' : L'0';
+        };
+        sg += labelCpu_; sg += L'/'; sg += labelGpu_; sg += L'#';
+        for (int i = 0; i < 5; ++i) addCell(cellsCpu_[i]);
+        sg += L'#';
+        for (int i = 0; i < 5; ++i) addCell(cellsGpu_[i]);
+        wchar_t tail[176];
+        std::wstring colSig;
+        for (int ci : lo.cols) { colSig += std::to_wstring(ci); colSig += L','; }
+        swprintf(tail, 176, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d|%d",
+                 d.cfg.lines, d.cfg.showTemp ? 1 : 0, d.cfg.showLoad ? 1 : 0, d.cfg.showClock ? 1 : 0,
+                 d.cfg.showPower ? 1 : 0, d.cfg.showFan ? 1 : 0, d.gpuCount > 1 ? 1 : 0,
+                 static_cast<int>(std::lround(s * 1000.0)), lo.pw, lo.ph, static_cast<int>(lo.cols.size()),
+                 d.gpuSelected, lo.rotMetric, d.rotateWidth, d.lightTaskbar ? 1 : 0);
+        sg += tail;
+        sg += L'@';
+        sg += colSig;
+        sig_ = sg;
+    }
+
+    void DrawValue2(Graphics& g, Font& numFont, Font& unitFont, const Cell& c, float colRight, float baseline,
+                    float unitGap, const Palette& pal) {
+        Rgb rgb = c.missing ? pal.dim : LevelRgb(c.level, pal);
+        float wNum = MeasureW(g, c.num, numFont);
+        float wUnit = c.unit.empty() ? 0.0f : MeasureW(g, c.unit, unitFont);
+        float total = wNum + (c.unit.empty() ? 0.0f : unitGap + wUnit);
+        float x = colRight - total;
+        DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), x, baseline);
+        if (!c.unit.empty()) {
+            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), x + wNum + unitGap, baseline);
+        }
+    }
+
+    void DrawValueInline(Graphics& g, Font& numFont, Font& unitFont, const Cell& c, float x, float baseline,
+                         float unitGap, const Palette& pal) {
+        Rgb rgb = c.missing ? pal.dim : LevelRgb(c.level, pal);
+        DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), x, baseline);
+        if (!c.unit.empty()) {
+            float wNum = MeasureW(g, c.num, numFont);
+            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), x + wNum + unitGap, baseline);
+        }
+    }
+
+    void Draw(const RenderData& d) {
+        const int pw = layout_.pw, ph = layout_.ph;
+        if (!bmp_) return;
+        Graphics g(bmp_);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(0, 0, 0, 0));
+
+        const float s = (d.scale > 0.25 ? static_cast<float>(d.scale) : 1.0f);
+        const Palette& pal = d.lightTaskbar ? kPaletteLight : kPaletteDark;
+
+        // No background pill or border: the metrics sit directly on the taskbar
+        // surface, with the same text color / theme as native taskbar items.
+
+        FontFamily fam(L"Segoe UI");
+
+        if (layout_.twoLine) {
+            Font fTemp(&fam, 17.0f * s, FontStyleBold, UnitPixel);
+            Font fLoad(&fam, 15.0f * s, FontStyleBold, UnitPixel);
+            Font fClock(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fPower(&fam, 14.5f * s, FontStyleBold, UnitPixel);
+            Font fFan(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fUnit(&fam, 9.0f * s, FontStyleBold, UnitPixel);
+            Font fTempUnit(&fam, 9.5f * s, FontStyleBold, UnitPixel);
+            Font fLabel(&fam, 9.5f * s, FontStyleBold, UnitPixel);
+            Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
+            Font* unitFonts[5] = {&fTempUnit, &fUnit, &fUnit, &fUnit, &fUnit};
+            const float unitGap = 1.6f * s;
+
+            for (int row = 0; row < 2; ++row) {
+                const bool isCpu = (row == 0);
+                const Cell* cells = isCpu ? cellsCpu_ : cellsGpu_;
+                float rowCenter = (row == 0 ? 12.25f : 31.75f) * s;
+                float baseline = rowCenter + 5.85f * s;
+
+                float lx = kPadL2 * s;
+                float iconSize = 14.0f * s;
+                float iy = rowCenter - iconSize / 2.0f;
+                const Rgb& labRgb = isCpu ? pal.cpuLab : pal.gpuLab;
+                if (isCpu) DrawCpuIcon(g, lx, iy, iconSize, labRgb);
+                else DrawGpuIcon(g, lx - 0.5f * s, rowCenter - 6.75f * s, 15.5f * s, 13.5f * s, labRgb);
+                float labelX = lx + 15.5f * s + 2.5f * s;
+                DrawTextBaseline(g, isCpu ? labelCpu_ : labelGpu_, fLabel, MakeColor(pal.label), labelX, baseline);
+
+                float cx = (kPadL2 + kLabelW + kGap2) * s;
+                for (size_t i = 0; i < layout_.cols.size(); ++i) {
+                    int ci = layout_.cols[i];
+                    int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    float cw = layout_.colW[i] * s;
+                    DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, pal);
+                    cx += cw + kGap2 * s;
+                }
+            }
+        } else {
+            Font fTemp(&fam, 16.0f * s, FontStyleBold, UnitPixel);
+            Font fLoad(&fam, 14.5f * s, FontStyleBold, UnitPixel);
+            Font fClock(&fam, 13.0f * s, FontStyleBold, UnitPixel);
+            Font fPower(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fFan(&fam, 12.5f * s, FontStyleBold, UnitPixel);
+            Font fUnit(&fam, 8.0f * s, FontStyleBold, UnitPixel);
+            Font fLabel(&fam, 9.0f * s, FontStyleBold, UnitPixel);
+            Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
+            const float unitGap = 1.4f * s;
+            const float centerY = 16.0f * s;
+            const float baseline = centerY + 5.6f * s;
+
+            auto drawGroup = [&](bool isCpu, const std::vector<Layout::Seg>& segs) {
+                const Cell* cells = isCpu ? cellsCpu_ : cellsGpu_;
+                const Rgb& labRgb = isCpu ? pal.cpuLab : pal.gpuLab;
+                float iconSize = 13.0f * s;
+                float iy = centerY - iconSize / 2.0f;
+                if (!segs.empty()) {
+                    if (isCpu) DrawCpuIcon(g, segs[0].x, iy, iconSize, labRgb);
+                    else DrawGpuIcon(g, segs[0].x - 0.5f * s, centerY - 6.5f * s, 15.0f * s, 13.0f * s, labRgb);
+                    float labelX = segs[0].x + 13.0f * s + 3.0f * s;
+                    DrawTextBaseline(g, isCpu ? labelCpu_ : labelGpu_, fLabel, MakeColor(pal.label), labelX, baseline);
+                }
+                for (size_t i = 0; i < layout_.cols.size() && i + 1 < segs.size(); ++i) {
+                    int ci = layout_.cols[i];
+                    int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, pal);
+                }
+            };
+            drawGroup(true, layout_.g1);
+            Pen sepPen(MakeColor(pal.dim, 140), std::max(1.0f, 1.0f * s));
+            g.DrawLine(&sepPen, layout_.sepX + 0.5f * s, centerY - 8.5f * s, layout_.sepX + 0.5f * s, centerY + 8.5f * s);
+            drawGroup(false, layout_.g2);
+        }
+    }
+};
+
+// ============================================================================
+// Sensors (CPU: Win32 + PDH + Core Temp shared memory; GPU: NVML + DXGI list)
+// ============================================================================
+struct GpuSummary {
+    std::wstring name;
+    std::wstring key;
+    std::wstring vendor;
+};
+
+namespace sensors {
+
+// ---- NVML
+typedef int nvmlReturn_t;
+typedef void* nvmlDevice_t;
+struct nvmlUtilization_t { unsigned int gpu; unsigned int memory; };
+const int NVML_SUCCESS = 0;
+const int NVML_TEMPERATURE_GPU = 0;
+const int NVML_CLOCK_GRAPHICS = 0;
+const int NVML_TEMP_THRESHOLD_SLOWDOWN = 1;
+const int NVML_TEMP_THRESHOLD_MAX_OPERATING = 3;
+
+struct NvmlApi {
+    HMODULE mod = nullptr;
+    bool ok = false;
+    nvmlReturn_t (*init)() = nullptr;
+    nvmlReturn_t (*shutdown)() = nullptr;
+    nvmlReturn_t (*getCount)(unsigned int*) = nullptr;
+    nvmlReturn_t (*getHandleByIndex)(unsigned int, nvmlDevice_t*) = nullptr;
+    nvmlReturn_t (*getName)(nvmlDevice_t, char*, unsigned int) = nullptr;
+    nvmlReturn_t (*getUUID)(nvmlDevice_t, char*, unsigned int) = nullptr;
+    nvmlReturn_t (*getTemperature)(nvmlDevice_t, int, unsigned int*) = nullptr;
+    nvmlReturn_t (*getUtilization)(nvmlDevice_t, nvmlUtilization_t*) = nullptr;
+    nvmlReturn_t (*getClockInfo)(nvmlDevice_t, int, unsigned int*) = nullptr;
+    nvmlReturn_t (*getPowerUsage)(nvmlDevice_t, unsigned int*) = nullptr;
+    nvmlReturn_t (*getEnforcedPowerLimit)(nvmlDevice_t, unsigned int*) = nullptr;
+    nvmlReturn_t (*getPowerManagementLimit)(nvmlDevice_t, unsigned int*) = nullptr;
+    nvmlReturn_t (*getFanSpeed)(nvmlDevice_t, unsigned int*) = nullptr;
+    nvmlReturn_t (*getTempThreshold)(nvmlDevice_t, int, unsigned int*) = nullptr;
+
+    template <typename T>
+    bool Resolve(const char* name, T& fn) {
+        fn = reinterpret_cast<T>(GetProcAddress(mod, name));
+        return fn != nullptr;
+    }
+
+    bool Load() {
+        if (ok) return true;
+        mod = LoadLibraryW(L"nvml.dll");
+        if (!mod) mod = LoadLibraryW(L"C:\\Windows\\System32\\nvml.dll");
+        if (!mod) return false;
+        bool all = true;
+        all &= Resolve("nvmlInit_v2", init);
+        all &= Resolve("nvmlShutdown", shutdown);
+        all &= Resolve("nvmlDeviceGetCount_v2", getCount);
+        all &= Resolve("nvmlDeviceGetHandleByIndex_v2", getHandleByIndex);
+        all &= Resolve("nvmlDeviceGetName", getName);
+        Resolve("nvmlDeviceGetUUID", getUUID);
+        all &= Resolve("nvmlDeviceGetTemperature", getTemperature);
+        all &= Resolve("nvmlDeviceGetUtilizationRates", getUtilization);
+        all &= Resolve("nvmlDeviceGetClockInfo", getClockInfo);
+        all &= Resolve("nvmlDeviceGetPowerUsage", getPowerUsage);
+        Resolve("nvmlDeviceGetEnforcedPowerLimit", getEnforcedPowerLimit);
+        Resolve("nvmlDeviceGetPowerManagementLimit", getPowerManagementLimit);
+        Resolve("nvmlDeviceGetFanSpeed", getFanSpeed);
+        Resolve("nvmlDeviceGetTemperatureThreshold", getTempThreshold);
+        all &= getEnforcedPowerLimit || getPowerManagementLimit;
+        all &= getFanSpeed && getTempThreshold;
+        if (!all || !init || init() != NVML_SUCCESS) {
+            if (mod) { FreeLibrary(mod); mod = nullptr; }
+            return false;
+        }
+        ok = true;
+        return true;
+    }
+
+    void Unload() {
+        if (ok && shutdown) shutdown();
+        ok = false;
+        if (mod) { FreeLibrary(mod); mod = nullptr; }
+    }
+};
+
+std::wstring FromAnsi(const char* s) {
+    wchar_t w[512] = {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, w, 512);
+    if (n <= 0) n = MultiByteToWideChar(CP_ACP, 0, s, -1, w, 512);
+    if (n <= 0) return L"GPU";
+    return std::wstring(w);
+}
+
+inline float ReadF32(const unsigned char* p, size_t off) {
+    float v = 0;
+    memcpy(&v, p + off, sizeof(v));
+    return v;
+}
+inline uint32_t ReadU32(const unsigned char* p, size_t off) {
+    uint32_t v = 0;
+    memcpy(&v, p + off, sizeof(v));
+    return v;
+}
+
+struct ProcPowerInfo {
+    ULONG Number;
+    ULONG MaxMhz;
+    ULONG CurrentMhz;
+    ULONG MhzLimit;
+    ULONG MaxIdleState;
+    ULONG CurrentIdleState;
+};
+typedef LONG(WINAPI* CallNtPowerInformationFn)(ULONG, PVOID, ULONG, PVOID, ULONG);
+
+CallNtPowerInformationFn GetPowerInfoFn() {
+    static CallNtPowerInformationFn fn = []() -> CallNtPowerInformationFn {
+        HMODULE mod = LoadLibraryW(L"powrprof.dll");
+        return mod ? reinterpret_cast<CallNtPowerInformationFn>(GetProcAddress(mod, "CallNtPowerInformation")) : nullptr;
+    }();
+    return fn;
+}
+
+} // namespace sensors
+
+class SensorEngine {
+public:
+    SensorEngine() : m_(new Impl()) {}
+    ~SensorEngine() { delete m_; }
+    void Init() { m_->InitCpu(); m_->RefreshGpus(); }
+    void Poll() { m_->PollCpu(); m_->PollGpu(); m_->tick++; }
+    const DeviceMetrics& Cpu() const { return m_->cpu; }
+    const DeviceMetrics& Gpu() const { return m_->gpu; }
+    const std::vector<GpuSummary>& Gpus() const { return m_->gpus; }
+    int SelectedGpuIndex() const { return m_->selected; }
+    void SelectGpu(const std::wstring& key, int fallbackIndex) { m_->SelectGpu(key, fallbackIndex); }
+
+private:
+    struct Impl {
+        DeviceMetrics cpu;
+        ULONGLONG prevIdle = 0, prevKernel = 0, prevUser = 0;
+        bool haveSysTimes = false;
+        PDH_HQUERY pdhQuery = nullptr;
+        PDH_HCOUNTER pdhPerf = nullptr;
+        double baseMhz = 0.0;
+        HANDLE ctMap = nullptr;
+        const unsigned char* ctPtr = nullptr;
+        unsigned tick = 0;
+
+        DeviceMetrics gpu;
+        sensors::NvmlApi nvml;
+        std::vector<GpuSummary> gpus;
+        std::vector<sensors::nvmlDevice_t> handles;
+        int selected = -1;
+
+        ~Impl() {
+            if (pdhQuery) PdhCloseQuery(pdhQuery);
+            if (ctPtr) UnmapViewOfFile(ctPtr);
+            if (ctMap) CloseHandle(ctMap);
+            nvml.Unload();
+        }
+
+        bool OpenCoreTemp() {
+            if (ctPtr) return true;
+            HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"CoreTempMappingObjectEx");
+            if (!h) return false;
+            void* v = MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0);
+            if (!v) { CloseHandle(h); return false; }
+            ctMap = h;
+            ctPtr = static_cast<const unsigned char*>(v);
+            return true;
+        }
+
+        void InitCpu() {
+            FILETIME idle, kernel, user;
+            if (GetSystemTimes(&idle, &kernel, &user)) {
+                prevIdle = (static_cast<ULONGLONG>(idle.dwHighDateTime) << 32) | idle.dwLowDateTime;
+                prevKernel = (static_cast<ULONGLONG>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime;
+                prevUser = (static_cast<ULONGLONG>(user.dwHighDateTime) << 32) | user.dwLowDateTime;
+                haveSysTimes = true;
+            }
+            if (PdhOpenQueryW(nullptr, 0, &pdhQuery) == ERROR_SUCCESS) {
+                if (PdhAddEnglishCounterW(pdhQuery, L"\\Processor Information(_Total)\\% Processor Performance", 0, &pdhPerf) == ERROR_SUCCESS) {
+                    PdhCollectQueryData(pdhQuery);
+                } else {
+                    PdhCloseQuery(pdhQuery);
+                    pdhQuery = nullptr;
+                    pdhPerf = nullptr;
+                }
+            }
+            SYSTEM_INFO si{};
+            GetSystemInfo(&si);
+            UINT n = std::min<UINT>(si.dwNumberOfProcessors, 256);
+            auto fn = sensors::GetPowerInfoFn();
+            if (n > 0 && fn) {
+                ULONG sz = n * sizeof(sensors::ProcPowerInfo);
+                std::vector<sensors::ProcPowerInfo> pn(n);
+                if (fn(11, nullptr, 0, pn.data(), sz) == 0 && pn[0].MaxMhz > 0) {
+                    baseMhz = static_cast<double>(pn[0].MaxMhz);
+                }
+            }
+            if (baseMhz <= 0.0) baseMhz = 3000.0;
+            OpenCoreTemp();
+        }
+
+        void PollCpu() {
+            cpu.present = true;
+            FILETIME idle, kernel, user;
+            if (GetSystemTimes(&idle, &kernel, &user)) {
+                ULONGLONG i = (static_cast<ULONGLONG>(idle.dwHighDateTime) << 32) | idle.dwLowDateTime;
+                ULONGLONG k = (static_cast<ULONGLONG>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime;
+                ULONGLONG u = (static_cast<ULONGLONG>(user.dwHighDateTime) << 32) | user.dwLowDateTime;
+                if (haveSysTimes) {
+                    ULONGLONG di = i - prevIdle, dk = k - prevKernel, du = u - prevUser;
+                    ULONGLONG total = dk + du;
+                    double pct = total > 0 ? (100.0 * static_cast<double>(total - di) / static_cast<double>(total)) : 0.0;
+                    if (pct < 0.0) pct = 0.0;
+                    if (pct > 100.0) pct = 100.0;
+                    cpu.load = pct;
+                    cpu.hasLoad = true;
+                }
+                prevIdle = i; prevKernel = k; prevUser = u;
+                haveSysTimes = true;
+            }
+
+            if (!ctPtr && (tick % 5 == 0)) OpenCoreTemp();
+
+            cpu.hasTemp = false;
+            cpu.tempLimitKnown = false;
+            cpu.hasPower = false;
+            cpu.powerLimitKnown = false;
+            double ctFreqMhz = 0.0;
+
+            if (ctPtr) {
+                uint32_t coreCnt = sensors::ReadU32(ctPtr, 1536);
+                if (coreCnt >= 1 && coreCnt <= 64) {
+                    float maxT = -1000.0f;
+                    bool tempsOk = true;
+                    for (uint32_t c = 0; c < coreCnt; ++c) {
+                        float t = sensors::ReadF32(ctPtr, 1544 + c * 4);
+                        if (t < -40.0f || t > 150.0f) { tempsOk = false; break; }
+                        if (t > maxT) maxT = t;
+                    }
+                    if (tempsOk) {
+                        cpu.hasTemp = true;
+                        cpu.temp = maxT;
+                    }
+                }
+                uint32_t tj = sensors::ReadU32(ctPtr, 1024);
+                if (tj >= 40 && tj <= 125) {
+                    cpu.tempLimit = static_cast<double>(tj);
+                    cpu.tempLimitKnown = true;
+                }
+                float f = sensors::ReadF32(ctPtr, 2572);
+                if (f > 200.0f && f < 8000.0f) ctFreqMhz = f;
+                float p = sensors::ReadF32(ctPtr, 3204);
+                if (p > 0.5f && p < 1000.0f) {
+                    cpu.hasPower = true;
+                    cpu.power = p;
+                }
+            }
+            if (!cpu.tempLimitKnown) cpu.tempLimit = 90.0;
+            cpu.hasFan = false;
+            cpu.fanIsPercent = false;
+
+            cpu.hasClock = false;
+            if (ctFreqMhz > 0.0) {
+                cpu.clockGHz = ctFreqMhz / 1000.0;
+                cpu.hasClock = true;
+            } else if (pdhQuery && pdhPerf) {
+                if (PdhCollectQueryData(pdhQuery) == ERROR_SUCCESS) {
+                    PDH_FMT_COUNTERVALUE v{};
+                    if (PdhGetFormattedCounterValue(pdhPerf, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &v) == ERROR_SUCCESS &&
+                        v.CStatus == PDH_CSTATUS_VALID_DATA) {
+                        double pct = v.doubleValue;
+                        if (pct > 0.0 && pct < 400.0) {
+                            cpu.clockGHz = baseMhz * pct / 100.0 / 1000.0;
+                            cpu.hasClock = true;
+                        }
+                    }
+                }
+            }
+            if (!cpu.hasClock) {
+                if (auto fn = sensors::GetPowerInfoFn()) {
+                    sensors::ProcPowerInfo pi{};
+                    if (fn(11, nullptr, 0, &pi, sizeof(pi)) == 0 && pi.CurrentMhz > 0) {
+                        cpu.clockGHz = pi.CurrentMhz / 1000.0;
+                        cpu.hasClock = true;
+                    }
+                }
+            }
+        }
+
+        void RefreshGpus() {
+            std::wstring preserve;
+            if (selected >= 0 && selected < static_cast<int>(gpus.size())) preserve = gpus[selected].key;
+            int oldIdx = selected;
+            gpus.clear();
+            handles.clear();
+
+            if (nvml.Load()) {
+                unsigned int count = 0;
+                if (nvml.getCount(&count) == sensors::NVML_SUCCESS) {
+                    for (unsigned int i = 0; i < count; ++i) {
+                        sensors::nvmlDevice_t h = nullptr;
+                        if (nvml.getHandleByIndex(i, &h) != sensors::NVML_SUCCESS || !h) continue;
+                        GpuSummary g;
+                        char name[128] = {};
+                        if (nvml.getName(h, name, sizeof(name)) == sensors::NVML_SUCCESS && name[0]) g.name = sensors::FromAnsi(name);
+                        else g.name = L"NVIDIA GPU";
+                        char uuid[128] = {};
+                        wchar_t key[160];
+                        if (nvml.getUUID && nvml.getUUID(h, uuid, sizeof(uuid)) == sensors::NVML_SUCCESS && uuid[0]) {
+                            swprintf(key, 160, L"nvml:%hs", uuid);
+                        } else {
+                            swprintf(key, 160, L"nvml:%u", i);
+                        }
+                        g.key = key;
+                        g.vendor = L"NVIDIA";
+                        gpus.push_back(g);
+                        handles.push_back(h);
+                    }
+                }
+            }
+
+            IDXGIFactory1* factory = nullptr;
+            if (SUCCEEDED(CreateDXGIFactory1(kIID_IDXGIFactory1, reinterpret_cast<void**>(&factory))) && factory) {
+                for (UINT i = 0;; ++i) {
+                    IDXGIAdapter1* ad = nullptr;
+                    if (factory->EnumAdapters1(i, &ad) == DXGI_ERROR_NOT_FOUND || !ad) break;
+                    DXGI_ADAPTER_DESC1 d{};
+                    if (SUCCEEDED(ad->GetDesc1(&d))) {
+                        if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && d.VendorId != 0x1414) {
+                            if (!(d.VendorId == 0x10DE && !handles.empty())) {
+                                GpuSummary g;
+                                g.name = d.Description;
+                                wchar_t key[64];
+                                swprintf(key, 64, L"dxgi:%08X:%08X", d.AdapterLuid.HighPart, d.AdapterLuid.LowPart);
+                                g.key = key;
+                                if (d.VendorId == 0x1002) g.vendor = L"AMD";
+                                else if (d.VendorId == 0x8086) g.vendor = L"Intel";
+                                else g.vendor = L"Other";
+                                gpus.push_back(g);
+                                handles.push_back(nullptr);
+                            }
+                        }
+                    }
+                    ad->Release();
+                }
+                factory->Release();
+            }
+
+            if (gpus.empty()) {
+                selected = -1;
+                return;
+            }
+            int chosen = -1;
+            if (!preserve.empty()) {
+                for (int i = 0; i < static_cast<int>(gpus.size()); ++i) {
+                    if (gpus[i].key == preserve) { chosen = i; break; }
+                }
+            }
+            if (chosen < 0 && oldIdx >= 0 && oldIdx < static_cast<int>(gpus.size())) chosen = oldIdx;
+            if (chosen < 0) chosen = 0;
+            selected = chosen;
+        }
+
+        void SelectGpu(const std::wstring& key, int fallbackIndex) {
+            int chosen = -1;
+            if (!key.empty()) {
+                for (int i = 0; i < static_cast<int>(gpus.size()); ++i) {
+                    if (gpus[i].key == key) { chosen = i; break; }
+                }
+            }
+            if (chosen < 0 && fallbackIndex >= 0 && fallbackIndex < static_cast<int>(gpus.size())) chosen = fallbackIndex;
+            if (chosen < 0 && !gpus.empty()) chosen = 0;
+            selected = chosen;
+        }
+
+        void PollGpu() {
+            gpu = DeviceMetrics{};
+            if (selected < 0 || selected >= static_cast<int>(gpus.size())) return;
+            gpu.present = true;
+            gpu.name = gpus[selected].name;
+            gpu.fanIsPercent = true;
+            gpu.tempLimit = 85.0;
+            sensors::nvmlDevice_t h = handles[selected];
+            if (!h) return;
+            unsigned int t = 0;
+            if (nvml.getTemperature(h, sensors::NVML_TEMPERATURE_GPU, &t) == sensors::NVML_SUCCESS && t < 200) {
+                gpu.hasTemp = true;
+                gpu.temp = t;
+            }
+            sensors::nvmlUtilization_t u{};
+            if (nvml.getUtilization(h, &u) == sensors::NVML_SUCCESS) {
+                gpu.hasLoad = true;
+                gpu.load = u.gpu;
+            }
+            unsigned int mhz = 0;
+            if (nvml.getClockInfo(h, sensors::NVML_CLOCK_GRAPHICS, &mhz) == sensors::NVML_SUCCESS) {
+                gpu.hasClock = true;
+                gpu.clockGHz = mhz / 1000.0;
+            }
+            unsigned int mw = 0;
+            if (nvml.getPowerUsage(h, &mw) == sensors::NVML_SUCCESS && mw > 0) {
+                gpu.hasPower = true;
+                gpu.power = mw / 1000.0;
+                unsigned int lim = 0;
+                bool limOk = nvml.getEnforcedPowerLimit && nvml.getEnforcedPowerLimit(h, &lim) == sensors::NVML_SUCCESS;
+                if (!limOk && nvml.getPowerManagementLimit) limOk = nvml.getPowerManagementLimit(h, &lim) == sensors::NVML_SUCCESS;
+                if (limOk && lim > 0) {
+                    gpu.powerLimit = lim / 1000.0;
+                    gpu.powerLimitKnown = true;
+                }
+            }
+            unsigned int fan = 0;
+            if (nvml.getFanSpeed(h, &fan) == sensors::NVML_SUCCESS) {
+                gpu.hasFan = true;
+                gpu.fan = fan;
+            }
+            unsigned int th = 0;
+            if (nvml.getTempThreshold(h, sensors::NVML_TEMP_THRESHOLD_MAX_OPERATING, &th) == sensors::NVML_SUCCESS && th >= 40 && th <= 120) {
+                gpu.tempLimit = th;
+                gpu.tempLimitKnown = true;
+            } else if (nvml.getTempThreshold(h, sensors::NVML_TEMP_THRESHOLD_SLOWDOWN, &th) == sensors::NVML_SUCCESS && th >= 40 && th <= 120) {
+                gpu.tempLimit = th;
+                gpu.tempLimitKnown = true;
+            }
+        }
+    };
+    Impl* m_;
+};
+
+// ============================================================================
+// Taskbar anchors (Shell_TrayWnd / widgets / Start / ReBar / Tray)
+// ============================================================================
+struct TaskbarAnchor {
+    bool valid = false;
+    RECT taskbar{};
+    RECT apps{};
+    RECT tray{};
+    RECT start{};
+    RECT widgets{};
+    bool hasApps = false;
+    bool hasTray = false;
+    bool hasStart = false;
+    bool hasWidgets = false;
+    bool hasAppIcons = false;
+    LONG appIconsRight = 0; // actual rightmost taskbar app button (UIA), covers XAML icon group
+    double dpiScale = 1.0;
+};
+
+// Single UIA traversal (cached 2s): WidgetsButton rect + rightmost taskbar app button.
+// ReBarWindow32 is a legacy child whose width no longer matches the XAML app icon
+// group on crowded Windows 11 taskbars, so the real rightmost button is measured.
+struct TaskbarUiaProbe {
+    IUIAutomation* uia = nullptr;
+    bool uiaFailed = false;
+    HWND lastTaskbar = nullptr;
+    DWORD lastTick = 0;
+    bool widgetsFound = false;
+    RECT widgetsRect{};
+    bool appRightFound = false;
+    LONG appRight = 0;
+
+    void Refresh(HWND hTb) {
+        const DWORD now = GetTickCount();
+        if (lastTaskbar == hTb && lastTick != 0 && (now - lastTick) < 2000) return;
+        if (!uia && !uiaFailed) {
+            HRESULT hr = CoCreateInstance(kCLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                          kIID_IUIAutomation, reinterpret_cast<void**>(&uia));
+            if (FAILED(hr) || !uia) {
+                uiaFailed = true;
+                uia = nullptr;
+            }
+        }
+        bool wFound = false;
+        RECT wRect{};
+        bool aFound = false;
+        LONG aRight = 0;
+        if (uia) {
+            IUIAutomationElement* root = nullptr;
+            RECT tb{};
+            GetWindowRect(hTb, &tb);
+            HWND hTray = FindWindowExW(hTb, nullptr, L"TrayNotifyWnd", nullptr);
+            RECT tray{};
+            LONG trayLeft = tb.right;
+            if (hTray && GetWindowRect(hTray, &tray) && tray.left > tb.left) trayLeft = tray.left;
+            HWND hStart = FindWindowExW(hTb, nullptr, L"Start", nullptr);
+            RECT start{};
+            LONG startLeft = tb.left;
+            bool hasStart = false;
+            if (hStart && GetWindowRect(hStart, &start) && start.right > start.left) {
+                startLeft = start.left;
+                hasStart = true;
+            }
+            if (SUCCEEDED(uia->ElementFromHandle(hTb, &root)) && root) {
+                IUIAutomationCondition* cond = nullptr;
+                if (SUCCEEDED(uia->CreateTrueCondition(&cond)) && cond) {
+                    IUIAutomationElementArray* arr = nullptr;
+                    if (SUCCEEDED(root->FindAll(static_cast<TreeScope>(4), cond, &arr)) && arr) {
+                        int len = 0;
+                        arr->get_Length(&len);
+                        for (int i = 0; i < len; ++i) {
+                            IUIAutomationElement* el = nullptr;
+                            if (FAILED(arr->GetElement(i, &el)) || !el) continue;
+                            RECT rc{};
+                            if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rc)) &&
+                                rc.right > rc.left + 2 && rc.bottom > rc.top + 2) {
+                                BSTR aid = nullptr;
+                                if (SUCCEEDED(el->get_CurrentAutomationId(&aid)) && aid) {
+                                    if (wcscmp(aid, L"WidgetsButton") == 0 &&
+                                        rc.right > rc.left + 4 && rc.bottom > rc.top + 4 &&
+                                        rc.right > tb.left && rc.left < tb.right) {
+                                        wFound = true;
+                                        wRect = rc;
+                                    }
+                                    SysFreeString(aid);
+                                }
+                                CONTROLTYPEID ct = 0;
+                                if (SUCCEEDED(el->get_CurrentControlType(&ct)) && ct == 50000 /*Button*/) {
+                                    bool inside = rc.top >= tb.top - 2 && rc.bottom <= tb.bottom + 2;
+                                    bool inAppRegion = rc.right <= trayLeft - 2 &&
+                                                       rc.left >= (hasStart ? startLeft - 2 : tb.left);
+                                    if (inside && inAppRegion && rc.right > aRight) {
+                                        aRight = rc.right;
+                                        aFound = true;
+                                    }
+                                }
+                            }
+                            el->Release();
+                        }
+                        arr->Release();
+                    }
+                    cond->Release();
+                }
+                root->Release();
+            }
+        }
+        lastTaskbar = hTb;
+        lastTick = now;
+        widgetsFound = wFound;
+        widgetsRect = wRect;
+        appRightFound = aFound;
+        appRight = aRight;
+    }
+
+    bool Unavailable() const { return uiaFailed && uia == nullptr; }
+};
+
+TaskbarUiaProbe g_uiaProbe;
+
+double QueryDpiScale(HWND hwnd) {
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+    static GetDpiForWindowFn fn = []() -> GetDpiForWindowFn {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        return user32 ? reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow")) : nullptr;
+    }();
+    if (fn && hwnd) {
+        UINT dpi = fn(hwnd);
+        if (dpi >= 72 && dpi <= 480) return static_cast<double>(dpi) / 96.0;
+    }
+    return 1.0;
+}
+
+TaskbarAnchor QueryTaskbar(bool includeWidgets) {
+    TaskbarAnchor a;
+    HWND hTb = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!hTb || !IsWindowVisible(hTb)) return a;
+    RECT tb{};
+    if (!GetWindowRect(hTb, &tb)) return a;
+    int tbW = tb.right - tb.left, tbH = tb.bottom - tb.top;
+    if (tbW < 100 || tbH < 12) return a;
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    HMONITOR hMon = MonitorFromWindow(hTb, MONITOR_DEFAULTTOPRIMARY);
+    if (!hMon || !GetMonitorInfoW(hMon, &mi)) return a;
+    RECT vis{};
+    if (!IntersectRect(&vis, &tb, &mi.rcMonitor)) return a;
+    if ((vis.right - vis.left) < 100 || (vis.bottom - vis.top) < 12) return a;
+
+    a.valid = true;
+    a.taskbar = vis;
+    if (tb.top >= mi.rcMonitor.top && tb.bottom <= mi.rcMonitor.bottom) a.taskbar = tb;
+    a.dpiScale = QueryDpiScale(hTb);
+
+    HWND hStart = FindWindowExW(hTb, nullptr, L"Start", nullptr);
+    if (hStart) {
+        RECT r{};
+        if (GetWindowRect(hStart, &r) && r.right > r.left && r.left >= tb.left && r.right <= tb.right) {
+            a.start = r;
+            a.hasStart = true;
+        }
+    }
+    HWND hRebar = FindWindowExW(hTb, nullptr, L"ReBarWindow32", nullptr);
+    if (hRebar && IsWindowVisible(hRebar)) {
+        RECT r{};
+        if (GetWindowRect(hRebar, &r) && r.right > r.left) {
+            a.apps = r;
+            a.hasApps = true;
+        }
+    }
+    HWND hTray = FindWindowExW(hTb, nullptr, L"TrayNotifyWnd", nullptr);
+    if (hTray && IsWindowVisible(hTray)) {
+        RECT r{};
+        if (GetWindowRect(hTray, &r) && r.right > r.left) {
+            a.tray = r;
+            a.hasTray = true;
+        }
+    }
+    g_uiaProbe.Refresh(hTb);
+    if (includeWidgets) {
+        if (g_uiaProbe.widgetsFound) {
+            a.widgets = g_uiaProbe.widgetsRect;
+            a.hasWidgets = true;
+        } else if (g_uiaProbe.Unavailable()) {
+            a.widgets = RECT{a.taskbar.left, a.taskbar.top,
+                             a.taskbar.left + static_cast<LONG>(std::lround(170.0 * a.dpiScale)),
+                             a.taskbar.bottom};
+            a.hasWidgets = true;
+        }
+    }
+    if (g_uiaProbe.appRightFound) {
+        a.appIconsRight = g_uiaProbe.appRight;
+        a.hasAppIcons = true;
+    } else if (a.hasApps) {
+        a.appIconsRight = a.apps.right;
+        a.hasAppIcons = true;
+    }
+    return a;
+}
+
+bool GetLeftSlot(const TaskbarAnchor& a, int* leftX, int* rightLimit) {
+    if (!a.valid || !a.hasStart) return false;
+    const int gap = std::max(4, static_cast<int>(std::lround(8.0 * a.dpiScale)));
+    const int edge = std::max(4, static_cast<int>(std::lround(6.0 * a.dpiScale)));
+    int safeLeft = a.taskbar.left + edge;
+    if (a.hasWidgets) {
+        const int afterWidgets = a.widgets.right + gap;
+        if (afterWidgets > safeLeft) safeLeft = afterWidgets;
+    }
+    const int rightLim = a.start.left - gap;
+    if (rightLim - safeLeft < static_cast<int>(std::lround(80.0 * a.dpiScale))) return false;
+    if (leftX) *leftX = safeLeft;
+    if (rightLimit) *rightLimit = rightLim;
+    return true;
+}
+
+// Explorer's own signal that a full-screen app/game covers the taskbar's monitor.
+bool IsFullScreenBlockingTaskbar(HWND hTaskbar) {
+    HWND fg = GetForegroundWindow();
+    if (!fg || fg == GetShellWindow()) return false;
+    HMONITOR mon = MonitorFromWindow(hTaskbar, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    RECT fgRect{};
+    if (!GetMonitorInfo(mon, &mi) || !GetWindowRect(fg, &fgRect)) return false;
+    return EqualRect(&fgRect, &mi.rcMonitor) != FALSE;
+}
+
+// ============================================================================
+// Widget window + banded placement (based on net-speed-taskbar's MIT pattern)
+// ============================================================================
+enum ZBID {
+    ZBID_DEFAULT = 0,
+    ZBID_IMMERSIVE_NOTIFICATION = 4,
+};
+
+typedef HWND(WINAPI* CreateWindowInBand_t)(
+    DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR lpWindowName, DWORD dwStyle,
+    int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu,
+    HINSTANCE hInstance, LPVOID lpParam, DWORD dwBand);
+
+const UINT WM_APP_SETTINGS_CHANGED = WM_APP + 1;
+const UINT WM_APP_REPOSITION = WM_APP + 2;
+const UINT_PTR kTimerId = 1001;
+
+std::atomic<HWND> g_hWnd{nullptr};
+std::mutex g_wndLifecycleMutex;
+std::atomic<bool> g_exiting{false};
+std::atomic<bool> g_usingBandedWindow{false};
+ULONG_PTR g_gdiplusToken = 0;
+HANDLE g_hThread = nullptr;
+DWORD g_threadId = 0;
+HANDLE g_hQueueReady = nullptr;
+HANDLE g_hExitEvent = nullptr;
+HANDLE g_quitEvent = nullptr;
+HANDLE g_loadedEvent = nullptr;
+HWINEVENTHOOK g_hLocationHook = nullptr;
+HWINEVENTHOOK g_hDestroyHook = nullptr;
+HWND g_hCachedTaskbar = nullptr;
+
+CapsuleRenderer* g_renderer = nullptr;
+SensorEngine* g_sensors = nullptr;
+
+HINSTANCE GetCurrentModuleHandle() {
+    HINSTANCE hInst = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&GetCurrentModuleHandle), &hInst);
+    return hInst;
+}
+
+struct SharedSensorsV1 {
+    volatile LONG seq;
+    uint32_t magic;
+    uint32_t version;
+    uint32_t flags;
+    float cpuTemp;
+    float cpuTempLimit;
+    float cpuPower;
+    float cpuFanRpm;
+    uint32_t fanIndex;
+    uint32_t reserved;
+    uint64_t updatedTickMs;
+};
+
+// Reads CPU temperature / power / fan RPM published by TaskbarSysMonSvc (elevated,
+// via PawnIO). Returns silently if the service or shared memory is unavailable.
+void ApplyExternalSensors(DeviceMetrics& cpu) {
+    static HANDLE hMap = nullptr;
+    static const SharedSensorsV1* view = nullptr;
+    static DWORD lastTry = 0;
+    if (!view) {
+        DWORD now = GetTickCount();
+        if (lastTry == 0 || (now - lastTry) > 2000) {
+            lastTry = now;
+            HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\TaskbarSysMonSensors_v1");
+            if (h) {
+                void* p = MapViewOfFile(h, FILE_MAP_READ, 0, 0, sizeof(SharedSensorsV1));
+                if (p) {
+                    view = static_cast<const SharedSensorsV1*>(p);
+                    hMap = h;
+                } else {
+                    CloseHandle(h);
+                }
+            }
+        }
+    }
+    if (!view) return;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        LONG s1 = view->seq;
+        if (s1 & 1) continue;
+        uint32_t magic = view->magic, ver = view->version, flags = view->flags;
+        float temp = view->cpuTemp, limit = view->cpuTempLimit, power = view->cpuPower, fan = view->cpuFanRpm;
+        uint64_t tick = view->updatedTickMs;
+        MemoryBarrier();
+        LONG s2 = view->seq;
+        if (s1 != s2 || magic != 0x54534D31u || ver != 1) continue;
+        if (GetTickCount64() > tick + 3000) {
+            // Service restarted or stopped: drop the old section so we can reopen it.
+            UnmapViewOfFile(view);
+            CloseHandle(hMap);
+            view = nullptr;
+            hMap = nullptr;
+            lastTry = 0;
+            return;
+        }
+        if (flags & 1u) {
+            cpu.hasTemp = true;
+            cpu.temp = temp;
+            cpu.tempLimit = (limit > 20.0f && limit < 125.0f) ? limit : 90.0;
+            cpu.tempLimitKnown = true;
+        }
+        if (flags & 2u) {
+            cpu.hasPower = true;
+            cpu.power = power;
+            cpu.powerLimitKnown = false;
+        }
+        if (flags & 4u) {
+            cpu.hasFan = true;
+            cpu.fan = fan;
+            cpu.fanIsPercent = false;
+        }
+        return;
+    }
+}
+
+void HideIfVisible(HWND hwnd) {
+    if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
+}
+
+void TickWidget(HWND hwnd) {
+    if (!g_renderer || !g_sensors) return;
+    HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!hTaskbar || !IsWindowVisible(hTaskbar) || IsFullScreenBlockingTaskbar(hTaskbar)) {
+        HideIfVisible(hwnd);
+        return;
+    }
+
+    g_sensors->Poll();
+    LoadSettings();
+    Settings s = GetSettings();
+    Config cfg;
+    cfg.placement = (s.placement == L"left") ? 0 : 1;
+    cfg.lines = s.lines;
+    cfg.showTemp = s.showTemp;
+    cfg.showLoad = s.showLoad;
+    cfg.showClock = s.showClock;
+    cfg.showPower = s.showPower;
+    cfg.showFan = s.showFan;
+    cfg.gpuIndex = s.gpuIndex;
+    cfg.itemOrder = s.itemOrder;
+    cfg.minVisible = s.minVisible;
+    cfg.rotateSeconds = s.rotateSeconds;
+
+    int gpuCount = static_cast<int>(g_sensors->Gpus().size());
+    int wantGpu = gpuCount > 0 ? std::clamp(cfg.gpuIndex, 0, gpuCount - 1) : 0;
+    if (g_sensors->SelectedGpuIndex() != wantGpu) g_sensors->SelectGpu(L"", wantGpu);
+
+    TaskbarAnchor anchor = QueryTaskbar(true);
+    if (!anchor.valid) {
+        HideIfVisible(hwnd);
+        return;
+    }
+
+    RenderData rd;
+    rd.cfg = cfg;
+    DeviceMetrics cpu = g_sensors->Cpu();
+    DeviceMetrics gpu = g_sensors->Gpu();
+    ApplyExternalSensors(cpu);
+    rd.cpu = cpu;
+    rd.gpu = gpu;
+    rd.gpuCount = gpuCount;
+    rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
+    {
+        // Tighter per-metric widths; fan width depends on the units actually present
+        // (CPU RPM needs room, GPU % / missing "--" does not).
+        bool pctFan = (rd.cpu.hasFan && rd.cpu.fanIsPercent) || (rd.gpu.hasFan && rd.gpu.fanIsPercent);
+        bool rpmFan = (rd.cpu.hasFan && !rd.cpu.fanIsPercent) || (rd.gpu.hasFan && !rd.gpu.fanIsPercent);
+        rd.colW[0] = 38; // temp  "88°C"
+        rd.colW[1] = 30; // load  "99%"
+        rd.colW[2] = 52; // clock "4.55GHz"
+        rd.colW[3] = 40; // power "142W"
+        rd.colW[4] = rpmFan ? 58 : (pctFan ? 36 : 22);
+    }
+    {
+        DWORD light = 0, sz = sizeof(light);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &sz) != ERROR_SUCCESS) {
+            light = 0;
+        }
+        rd.lightTaskbar = (light != 0);
+    }
+
+    const std::vector<int> order = BuildOrder(cfg);
+    const int N = static_cast<int>(order.size());
+    const int minVis = std::clamp(cfg.minVisible, 1, 5);
+    const int rotSec = std::max(1, cfg.rotateSeconds);
+
+    auto rotWidthFor = [&](int startIdx) {
+        int mw = 0;
+        for (int i = startIdx; i < N; ++i) mw = std::max(mw, rd.colW[order[i]]);
+        return mw > 0 ? mw : rd.colW[0];
+    };
+    auto rotMetricAt = [&](int startIdx) {
+        int rem = N - startIdx;
+        if (rem <= 0) return order[0];
+        unsigned long long step = GetTickCount64() / (1000ULL * static_cast<unsigned long long>(rotSec));
+        return order[startIdx + static_cast<int>(step % static_cast<unsigned long long>(rem))];
+    };
+
+    // Choose columns for the available pixel width at the given scale.
+    // If the full order doesn't fit, lower-priority items collapse into one
+    // rotating cell while at least minVisible priority columns stay visible.
+    auto chooseCols = [&](int availPx, double scale) {
+        rd.cols = order;
+        rd.rotateMetric = 0;
+        rd.rotateWidth = rotWidthFor(0);
+        rd.scale = scale;
+        int w = 0, h = 0;
+        g_renderer->Measure(rd, &w, &h);
+        if (availPx <= 0 || w <= availPx) return;
+
+        for (int k = N - 2; k >= minVis; --k) {
+            if (k < 1) break;
+            std::vector<int> cols(order.begin(), order.begin() + k);
+            cols.push_back(5);
+            rd.cols = cols;
+            rd.rotateWidth = rotWidthFor(k);
+            rd.rotateMetric = rotMetricAt(k);
+            g_renderer->Measure(rd, &w, &h);
+            if (w <= availPx) return;
+        }
+        // Still too wide: use the minimum visible layout (or full layout if a
+        // rotating cell would not save any width). Caller scales it down.
+        int k = std::min(minVis, N);
+        if (N >= 3 && k <= N - 2) {
+            std::vector<int> cols(order.begin(), order.begin() + k);
+            cols.push_back(5);
+            rd.cols = cols;
+            rd.rotateWidth = rotWidthFor(k);
+            rd.rotateMetric = rotMetricAt(k);
+        } else {
+            rd.cols = order;
+            rd.rotateMetric = 0;
+            rd.rotateWidth = rotWidthFor(0);
+        }
+        rd.scale = scale;
+        g_renderer->Measure(rd, &w, &h);
+    };
+
+    auto measureNow = [&]() {
+        int w = 0, h = 0;
+        g_renderer->Measure(rd, &w, &h);
+        return std::make_pair(w, h);
+    };
+
+    int pw = 0, ph = 0;
+    int x = 0, y = 0;
+    bool placed = false;
+    const double dpiScale = anchor.dpiScale;
+    const int gapPx = std::max(4, static_cast<int>(std::lround(8.0 * anchor.dpiScale)));
+    const int edgePx = std::max(4, static_cast<int>(std::lround(6.0 * anchor.dpiScale)));
+
+    auto trySlot = [&](int availPx, double minFit) -> bool {
+        if (availPx <= 0) return false;
+        chooseCols(availPx, dpiScale);
+        auto wh = measureNow();
+        if (wh.first > availPx) {
+            double fit = static_cast<double>(availPx) / static_cast<double>(wh.first);
+            if (fit < minFit) return false;
+            rd.scale = dpiScale * fit;
+            wh = measureNow();
+            if (wh.first > availPx) {
+                rd.scale *= (static_cast<double>(availPx) / static_cast<double>(wh.first)) * 0.995;
+                wh = measureNow();
+            }
+        }
+        pw = wh.first;
+        ph = wh.second;
+        return true;
+    };
+    auto leftSlot = [&](int* outX) -> int {
+        int lx = 0, rl = 0;
+        if (!GetLeftSlot(anchor, &lx, &rl)) return -1;
+        if (outX) *outX = lx;
+        return rl - lx;
+    };
+    auto rightSlot = [&](int* outLeft, int* outRight) -> int {
+        int ll = anchor.taskbar.left + edgePx;
+        if (anchor.hasAppIcons) ll = std::max(ll, static_cast<int>(anchor.appIconsRight) + gapPx);
+        else if (anchor.hasApps) ll = std::max(ll, static_cast<int>(anchor.apps.right) + gapPx);
+        int rl = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
+                                : static_cast<int>(anchor.taskbar.right) - edgePx;
+        if (outLeft) *outLeft = ll;
+        if (outRight) *outRight = rl;
+        return rl - ll;
+    };
+
+    if (cfg.placement == 0) {
+        int lx = 0;
+        int avail = leftSlot(&lx);
+        if (avail > 0 && trySlot(avail, 0.50)) {
+            x = lx;
+            placed = true;
+        }
+    }
+    if (!placed) {
+        int ll = 0, rl = 0;
+        int avail = rightSlot(&ll, &rl);
+        if (cfg.placement != 0) {
+            // Right placement only when the real gap before the tray is usable;
+            // otherwise fall back to the left slot instead of overlapping icons.
+            if (trySlot(avail, 0.68)) {
+                x = std::max(ll, rl - pw);
+                placed = true;
+            } else {
+                int lx = 0;
+                int lavail = leftSlot(&lx);
+                if (lavail > 0 && trySlot(lavail, 0.50)) {
+                    x = lx;
+                    placed = true;
+                }
+            }
+        }
+        if (!placed) {
+            if (trySlot(avail, 0.0)) {
+                x = std::max(ll, rl - pw);
+                placed = true;
+            }
+        }
+    }
+    if (!placed) {
+        HideIfVisible(hwnd);
+        return;
+    }
+
+    y = anchor.taskbar.top + (anchor.taskbar.bottom - anchor.taskbar.top - ph) / 2;
+    if (y < anchor.taskbar.top) y = anchor.taskbar.top;
+
+    bool ok = g_renderer->Present(hwnd, rd, x, y);
+    if (ok) {
+        if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // Keep our window at the top of the immersive band on every tick
+        // (Explorer can raise Shell_TrayWnd within the band).
+        SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_TIMER:
+            if (wParam == kTimerId) {
+                if (!g_hCachedTaskbar || !IsWindow(g_hCachedTaskbar)) {
+                    g_hCachedTaskbar = nullptr;
+                    PostMessageW(hWnd, WM_CLOSE, 0, 0);
+                    return 0;
+                }
+                TickWidget(hWnd);
+            }
+            return 0;
+        case WM_APP_SETTINGS_CHANGED:
+            LoadSettings();
+            TickWidget(hWnd);
+            return 0;
+        case WM_APP_REPOSITION:
+            TickWidget(hWnd);
+            return 0;
+        case WM_PAINT:
+            ValidateRect(hWnd, nullptr);
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_CLOSE:
+            KillTimer(hWnd, kTimerId);
+            DestroyWindow(hWnd);
+            return 0;
+        case WM_NCDESTROY: {
+            {
+                std::lock_guard<std::mutex> lock(g_wndLifecycleMutex);
+                g_hWnd.store(nullptr);
+            }
+            PostQuitMessage(0);
+            break;
+        }
+    }
+    return DefWindowProcW(hWnd, msg, wParam, lParam);
+}
+
+HWND CreateBandedWidgetWindow(DWORD exStyle, LPCWSTR className, DWORD style, HINSTANCE hInstance) {
+    static CreateWindowInBand_t pCreateWindowInBand =
+        reinterpret_cast<CreateWindowInBand_t>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "CreateWindowInBand"));
+    if (pCreateWindowInBand) {
+        HWND hwnd = pCreateWindowInBand(exStyle, className, L"", style, 0, 0, 1, 1, nullptr, nullptr,
+                                        hInstance, nullptr, ZBID_IMMERSIVE_NOTIFICATION);
+        if (hwnd) {
+            g_usingBandedWindow.store(true);
+            V2Log(L"CreateWindowInBand succeeded (ZBID_IMMERSIVE_NOTIFICATION)");
+            return hwnd;
+        }
+        V2Log(L"CreateWindowInBand failed, gle=%lu -- falling back to topmost", GetLastError());
+    } else {
+        V2Log(L"CreateWindowInBand not exported -- falling back to topmost");
+    }
+    g_usingBandedWindow.store(false);
+    return CreateWindowExW(exStyle | WS_EX_TOPMOST, className, L"", style, 0, 0, 1, 1, nullptr, nullptr, hInstance, nullptr);
+}
+
+DWORD WINAPI WidgetMessageLoop(LPVOID) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    g_renderer = new CapsuleRenderer();
+    g_sensors = new SensorEngine();
+    g_sensors->Init();
+
+    MSG msg;
+    PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+    SetEvent(g_hQueueReady);
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = GetCurrentModuleHandle();
+    wc.hbrBackground = nullptr;
+    LPCWSTR szClassName = L"TaskbarSysMonWidgetV2";
+    wc.lpszClassName = szClassName;
+    if (!RegisterClassW(&wc)) {
+        V2Log(L"RegisterClassW failed, gle=%lu", GetLastError());
+        return 0;
+    }
+
+    bool quitRequested = false;
+    auto quitSignaled = [&]() {
+        return quitRequested || WaitForSingleObject(g_quitEvent, 0) == WAIT_OBJECT_0;
+    };
+
+    while (!g_exiting.load() && !quitSignaled()) {
+        HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+        if (!hTaskbar) {
+            HANDLE waits[2] = {g_quitEvent, g_hExitEvent};
+            DWORD wr = WaitForMultipleObjects(2, waits, FALSE, 1000);
+            if (wr == WAIT_OBJECT_0 || wr == WAIT_OBJECT_0 + 1) break;
+            continue;
+        }
+        DWORD pid = 0;
+        DWORD tid = GetWindowThreadProcessId(hTaskbar, &pid);
+        g_hCachedTaskbar = hTaskbar;
+
+        DWORD exStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+        HWND hwnd = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_wndLifecycleMutex);
+            if (g_exiting.load() || quitSignaled()) break;
+            hwnd = CreateBandedWidgetWindow(exStyle, szClassName, WS_POPUP, wc.hInstance);
+            if (hwnd) g_hWnd.store(hwnd);
+        }
+        if (!hwnd) {
+            V2Log(L"Widget window creation failed, gle=%lu", GetLastError());
+            HANDLE waits[2] = {g_quitEvent, g_hExitEvent};
+            DWORD wr = WaitForMultipleObjects(2, waits, FALSE, 1000);
+            if (wr == WAIT_OBJECT_0 || wr == WAIT_OBJECT_0 + 1) break;
+            continue;
+        }
+
+        SetTimer(hwnd, kTimerId, 1000, nullptr);
+        PostMessageW(hwnd, WM_APP_SETTINGS_CHANGED, 0, 0);
+
+        g_hDestroyHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, nullptr,
+            [](HWINEVENTHOOK, DWORD, HWND hwndHook, LONG idObj, LONG, DWORD, DWORD) {
+                if (idObj == OBJID_WINDOW && hwndHook == g_hCachedTaskbar) {
+                    g_hCachedTaskbar = nullptr;
+                    HWND widget = g_hWnd.load();
+                    if (widget) PostMessageW(widget, WM_CLOSE, 0, 0);
+                }
+            }, pid, tid, WINEVENT_OUTOFCONTEXT);
+
+        g_hLocationHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
+            [](HWINEVENTHOOK, DWORD, HWND hwndHook, LONG idObj, LONG, DWORD, DWORD) {
+                if (idObj == OBJID_WINDOW && hwndHook == g_hCachedTaskbar) {
+                    HWND widget = g_hWnd.load();
+                    if (widget) PostMessageW(widget, WM_APP_REPOSITION, 0, 0);
+                }
+            }, pid, tid, WINEVENT_OUTOFCONTEXT);
+
+        bool windowClosed = false;
+        while (!quitSignaled()) {
+            DWORD wr = MsgWaitForMultipleObjects(1, &g_quitEvent, FALSE, INFINITE, QS_ALLINPUT);
+            if (wr == WAIT_OBJECT_0) break;
+            if (wr == WAIT_OBJECT_0 + 1) {
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                    if (msg.message == WM_QUIT) { windowClosed = true; break; }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if (windowClosed) break;
+            }
+        }
+
+        if (!windowClosed && quitSignaled()) {
+            HWND widget = g_hWnd.load();
+            if (widget && IsWindow(widget)) {
+                KillTimer(widget, kTimerId);
+                DestroyWindow(widget);
+            }
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) continue;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            quitRequested = true;
+        }
+
+        if (g_hLocationHook) { UnhookWinEvent(g_hLocationHook); g_hLocationHook = nullptr; }
+        if (g_hDestroyHook) { UnhookWinEvent(g_hDestroyHook); g_hDestroyHook = nullptr; }
+        g_hCachedTaskbar = nullptr;
+    }
+
+    UnregisterClassW(szClassName, wc.hInstance);
+    delete g_sensors; g_sensors = nullptr;
+    delete g_renderer; g_renderer = nullptr;
+    CoUninitialize();
+    return 0;
+}
+
+} // namespace
+
+// Entry point called by TaskbarSysMonV2Bootstrap.dll on its own thread in explorer.exe.
+// Returns when the quit event is signaled; all resources are released before return.
+extern "C" __declspec(dllexport) DWORD WINAPI TaskbarSysMonWidgetThread(LPVOID) {
+    const DWORD pid = GetCurrentProcessId();
+    wchar_t name[128];
+    swprintf_s(name, L"Local\\TaskbarSysMonV2Quit_%lu", pid);
+    g_quitEvent = CreateEventW(nullptr, TRUE, FALSE, name);
+    swprintf_s(name, L"Local\\TaskbarSysMonV2Loaded_%lu", pid);
+    g_loadedEvent = CreateEventW(nullptr, TRUE, FALSE, name);
+    if (!g_quitEvent || !g_loadedEvent) {
+        V2Log(L"event creation failed, gle=%lu", GetLastError());
+        if (g_quitEvent) { CloseHandle(g_quitEvent); g_quitEvent = nullptr; }
+        if (g_loadedEvent) { CloseHandle(g_loadedEvent); g_loadedEvent = nullptr; }
+        return 1;
+    }
+    ResetEvent(g_quitEvent);
+
+    V2Log(L"widget thread starting (pid=%lu)", pid);
+    LoadSettings();
+    GdiplusStartupInput gdiplusStartupInput;
+    if (GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr) != Ok) {
+        V2Log(L"GdiplusStartup failed");
+        CloseHandle(g_quitEvent); g_quitEvent = nullptr;
+        CloseHandle(g_loadedEvent); g_loadedEvent = nullptr;
+        return 1;
+    }
+    g_exiting.store(false);
+    g_hExitEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_hQueueReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_hExitEvent || !g_hQueueReady) {
+        V2Log(L"event creation failed (2), gle=%lu", GetLastError());
+        if (g_hExitEvent) { CloseHandle(g_hExitEvent); g_hExitEvent = nullptr; }
+        if (g_hQueueReady) { CloseHandle(g_hQueueReady); g_hQueueReady = nullptr; }
+        GdiplusShutdown(g_gdiplusToken); g_gdiplusToken = 0;
+        CloseHandle(g_quitEvent); g_quitEvent = nullptr;
+        CloseHandle(g_loadedEvent); g_loadedEvent = nullptr;
+        return 1;
+    }
+    g_hThread = CreateThread(nullptr, 0, WidgetMessageLoop, nullptr, 0, &g_threadId);
+    if (!g_hThread) {
+        V2Log(L"CreateThread failed, gle=%lu", GetLastError());
+        CloseHandle(g_hExitEvent); g_hExitEvent = nullptr;
+        CloseHandle(g_hQueueReady); g_hQueueReady = nullptr;
+        GdiplusShutdown(g_gdiplusToken); g_gdiplusToken = 0;
+        CloseHandle(g_quitEvent); g_quitEvent = nullptr;
+        CloseHandle(g_loadedEvent); g_loadedEvent = nullptr;
+        return 1;
+    }
+    SetEvent(g_loadedEvent);
+    V2Log(L"widget thread running (pid=%lu)", pid);
+
+    WaitForSingleObject(g_hThread, INFINITE);
+    CloseHandle(g_hThread);
+    g_hThread = nullptr;
+    g_threadId = 0;
+    if (g_hQueueReady) { CloseHandle(g_hQueueReady); g_hQueueReady = nullptr; }
+    if (g_hExitEvent) { CloseHandle(g_hExitEvent); g_hExitEvent = nullptr; }
+    if (g_gdiplusToken) { GdiplusShutdown(g_gdiplusToken); g_gdiplusToken = 0; }
+    CloseHandle(g_loadedEvent); g_loadedEvent = nullptr;
+    CloseHandle(g_quitEvent); g_quitEvent = nullptr;
+    V2Log(L"widget thread stopped (pid=%lu)", pid);
+    return 0;
+}
