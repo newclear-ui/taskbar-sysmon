@@ -618,14 +618,16 @@ private:
 
             float padL = kPadL1 * (float)s, padR = kPadR1 * (float)s, sepGap = 8.0f * (float)s;
             std::vector<Layout::Seg> g1, g2;
+            const bool showGpu = d.gpu.present;
             float w1 = buildGroup(labelCpu_, cellsCpu_, g1, 0.0f);
-            float w2 = buildGroup(labelGpu_, cellsGpu_, g2, 0.0f);
-            float total = padL + w1 + sepGap + 1.0f * (float)s + sepGap + w2 + padR;
+            float w2 = 0.0f;
+            if (showGpu) w2 = buildGroup(labelGpu_, cellsGpu_, g2, 0.0f);
+            float total = padL + w1 + (showGpu ? sepGap + 1.0f * (float)s + sepGap + w2 : 0.0f) + padR;
             lo.pw = static_cast<int>(std::ceil(total));
             lo.ph = static_cast<int>(std::lround(lo.logicalH * s));
             lo.sepX = padL + w1 + sepGap;
             buildGroup(labelCpu_, cellsCpu_, lo.g1, padL);
-            buildGroup(labelGpu_, cellsGpu_, lo.g2, lo.sepX + 1.0f * (float)s + sepGap);
+            if (showGpu) buildGroup(labelGpu_, cellsGpu_, lo.g2, lo.sepX + 1.0f * (float)s + sepGap);
             lo.logicalW = static_cast<int>(std::lround(lo.pw / s));
         }
         layout_ = lo;
@@ -641,14 +643,14 @@ private:
         for (int i = 0; i < 5; ++i) addCell(cellsCpu_[i]);
         sg += L'#';
         for (int i = 0; i < 5; ++i) addCell(cellsGpu_[i]);
-        wchar_t tail[176];
+        wchar_t tail[192];
         std::wstring colSig;
         for (int ci : lo.cols) { colSig += std::to_wstring(ci); colSig += L','; }
-        swprintf(tail, 176, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d|%d",
+        swprintf(tail, 192, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
                  d.cfg.lines, d.cfg.showTemp ? 1 : 0, d.cfg.showLoad ? 1 : 0, d.cfg.showClock ? 1 : 0,
                  d.cfg.showPower ? 1 : 0, d.cfg.showFan ? 1 : 0, d.gpuCount > 1 ? 1 : 0,
                  static_cast<int>(std::lround(s * 1000.0)), lo.pw, lo.ph, static_cast<int>(lo.cols.size()),
-                 d.gpuSelected, lo.rotMetric, d.rotateWidth, d.lightTaskbar ? 1 : 0);
+                 d.gpuSelected, lo.rotMetric, d.rotateWidth, d.lightTaskbar ? 1 : 0, d.gpu.present ? 1 : 0);
         sg += tail;
         sg += L'@';
         sg += colSig;
@@ -708,10 +710,12 @@ private:
             Font* unitFonts[5] = {&fTempUnit, &fUnit, &fUnit, &fUnit, &fUnit};
             const float unitGap = 1.6f * s;
 
-            for (int row = 0; row < 2; ++row) {
+            const bool showGpu = d.gpu.present;
+            const int rowCount = showGpu ? 2 : 1;
+            for (int row = 0; row < rowCount; ++row) {
                 const bool isCpu = (row == 0);
                 const Cell* cells = isCpu ? cellsCpu_ : cellsGpu_;
-                float rowCenter = (row == 0 ? 12.25f : 31.75f) * s;
+                float rowCenter = (showGpu ? (row == 0 ? 12.25f : 31.75f) : 22.0f) * s;
                 float baseline = rowCenter + 5.85f * s;
 
                 float lx = kPadL2 * s;
@@ -763,9 +767,11 @@ private:
                 }
             };
             drawGroup(true, layout_.g1);
-            Pen sepPen(MakeColor(pal.dim, 140), std::max(1.0f, 1.0f * s));
-            g.DrawLine(&sepPen, layout_.sepX + 0.5f * s, centerY - 8.5f * s, layout_.sepX + 0.5f * s, centerY + 8.5f * s);
-            drawGroup(false, layout_.g2);
+            if (d.gpu.present) {
+                Pen sepPen(MakeColor(pal.dim, 140), std::max(1.0f, 1.0f * s));
+                g.DrawLine(&sepPen, layout_.sepX + 0.5f * s, centerY - 8.5f * s, layout_.sepX + 0.5f * s, centerY + 8.5f * s);
+                drawGroup(false, layout_.g2);
+            }
         }
     }
 };
@@ -1231,9 +1237,31 @@ struct TaskbarUiaProbe {
     bool appRightFound = false;
     LONG appRight = 0;
 
+    // Last known good rects for the current taskbar geometry. UIA can miss the
+    // widgets/weather button (or app buttons) for a moment when the taskbar
+    // context menu, Start, search, flyouts, etc. open. Keeping the last good
+    // value prevents the capsule from jumping to the left edge and covering
+    // the weather widget.
+    HWND cacheTaskbar = nullptr;
+    RECT cacheTaskbarRect{};
+    bool cacheWidgetsValid = false;
+    RECT cacheWidgets{};
+    bool cacheAppRightValid = false;
+    LONG cacheAppRight = 0;
+
     void Refresh(HWND hTb) {
         const DWORD now = GetTickCount();
         if (lastTaskbar == hTb && lastTick != 0 && (now - lastTick) < 2000) return;
+
+        RECT tbOuter{};
+        GetWindowRect(hTb, &tbOuter);
+        if (hTb != cacheTaskbar || !EqualRect(&tbOuter, &cacheTaskbarRect)) {
+            cacheTaskbar = hTb;
+            cacheTaskbarRect = tbOuter;
+            cacheWidgetsValid = false;
+            cacheAppRightValid = false;
+        }
+
         if (!uia && !uiaFailed) {
             HRESULT hr = CoCreateInstance(kCLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
                                           kIID_IUIAutomation, reinterpret_cast<void**>(&uia));
@@ -1248,8 +1276,7 @@ struct TaskbarUiaProbe {
         LONG aRight = 0;
         if (uia) {
             IUIAutomationElement* root = nullptr;
-            RECT tb{};
-            GetWindowRect(hTb, &tb);
+            RECT tb = tbOuter;
             HWND hTray = FindWindowExW(hTb, nullptr, L"TrayNotifyWnd", nullptr);
             RECT tray{};
             LONG trayLeft = tb.right;
@@ -1304,6 +1331,20 @@ struct TaskbarUiaProbe {
                 }
                 root->Release();
             }
+        }
+        if (wFound) {
+            cacheWidgetsValid = true;
+            cacheWidgets = wRect;
+        } else if (cacheWidgetsValid) {
+            wFound = true;
+            wRect = cacheWidgets;
+        }
+        if (aFound) {
+            cacheAppRightValid = true;
+            cacheAppRight = aRight;
+        } else if (cacheAppRightValid) {
+            aFound = true;
+            aRight = cacheAppRight;
         }
         lastTaskbar = hTb;
         lastTick = now;
@@ -1382,9 +1423,11 @@ TaskbarAnchor QueryTaskbar(bool includeWidgets) {
         if (g_uiaProbe.widgetsFound) {
             a.widgets = g_uiaProbe.widgetsRect;
             a.hasWidgets = true;
-        } else if (g_uiaProbe.Unavailable()) {
+        } else {
+            // No UIA result at all yet: reserve the weather/widgets area instead
+            // of letting the capsule fall back to the taskbar's left edge.
             a.widgets = RECT{a.taskbar.left, a.taskbar.top,
-                             a.taskbar.left + static_cast<LONG>(std::lround(170.0 * a.dpiScale)),
+                             a.taskbar.left + static_cast<LONG>(std::lround(176.0 * a.dpiScale)),
                              a.taskbar.bottom};
             a.hasWidgets = true;
         }
@@ -1589,6 +1632,10 @@ void TickWidget(HWND hwnd) {
     ApplyExternalSensors(cpu);
     rd.cpu = cpu;
     rd.gpu = gpu;
+    // Hide the GPU row when the selected adapter exposes no metrics at all
+    // (e.g. AMD/Intel iGPU without a supported backend) instead of showing dashes.
+    rd.gpu.present = gpu.present &&
+                     (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan);
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
     {

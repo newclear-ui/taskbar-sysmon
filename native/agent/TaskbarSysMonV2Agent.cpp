@@ -1,30 +1,90 @@
 // Taskbar SysMon v2 — TaskbarSysMonV2Agent.exe
 //
-// Per-user agent for the native (non-Windhawk) Taskbar SysMon v2.
+// Per-user agent + tray UI for the native (non-Windhawk) Taskbar SysMon v2.
 // Finds the explorer.exe process that owns the taskbar (Shell_TrayWnd) and
 // injects TaskbarSysMonV2Bootstrap.dll into it with CreateRemoteThread +
 // LoadLibraryW. Watches for explorer restarts and re-injects automatically.
 //
+// Also provides a notification-area icon (Settings / About / restart widget /
+// exit) and the Settings / About windows. Settings are stored in
+// HKCU\Software\TaskbarSysMon and picked up by the widget within ~1 second.
+//
 // Commands:
-//   run      supervisor loop (started at logon via HKCU Run)
+//   run      supervisor + tray icon (started at logon via HKCU Run)
 //   inject   inject once and verify
 //   reload   tell the bootstrap to reload the widget DLL (pairs with .new file)
 //   unload   stop the widget inside explorer (bootstrap stays idle)
 //   wake     wake an idle bootstrap to start the widget again
-//   stop     stop the supervisor loop
+//   stop     stop the supervisor/tray process
 //   status   write/print current state
+//   settings open the Settings window of the running tray agent
+//   about    open the About window of the running tray agent
 
 #include <windows.h>
+#include <shellapi.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
 #include <string>
+#include <vector>
+#include "resource.h"
 
 namespace {
 
 const wchar_t* kAgentMutex = L"Local\\TaskbarSysMonV2AgentMutex";
 const wchar_t* kAgentStopEvent = L"Local\\TaskbarSysMonV2AgentStop";
 const wchar_t* kBootstrapDll = L"TaskbarSysMonV2Bootstrap.dll";
+const wchar_t* kTrayWndClass = L"TaskbarSysMonV2AgentTrayWnd";
+const wchar_t* kSettingsWndClass = L"TaskbarSysMonV2SettingsWnd";
+const wchar_t* kAboutWndClass = L"TaskbarSysMonV2AboutWnd";
+const wchar_t* kSettingsRegKey = L"Software\\TaskbarSysMon";
+const wchar_t* kRunRegKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
+
+const UINT WM_APP_TRAY = WM_APP + 10;
+const UINT WM_APP_SUPERVISOR_STOPPED = WM_APP + 11;
+const UINT IDM_SETTINGS = 41001;
+const UINT IDM_ABOUT = 41002;
+const UINT IDM_RESTART = 41003;
+const UINT IDM_EXIT = 41004;
+
+const int IDC_SET_PLACEMENT = 2001;
+const int IDC_SET_LINES = 2002;
+const int IDC_SET_TEMP = 2003;
+const int IDC_SET_LOAD = 2004;
+const int IDC_SET_CLOCK = 2005;
+const int IDC_SET_POWER = 2006;
+const int IDC_SET_FAN = 2007;
+const int IDC_SET_ORDER = 2008;
+const int IDC_SET_UP = 2009;
+const int IDC_SET_DOWN = 2010;
+const int IDC_SET_MINVIS = 2011;
+const int IDC_SET_ROTATE = 2012;
+const int IDC_SET_GPU = 2013;
+const int IDC_SET_AUTORUN = 2014;
+const int IDC_SET_APPLY = 2015;
+const int IDC_SET_OK = 2016;
+const int IDC_SET_CANCEL = 2017;
+const int IDC_SET_STATUS = 2018;
+const int IDC_ABOUT_CLOSE = 2020;
+const int IDC_ABOUT_GITHUB = 2021;
+
+HINSTANCE g_hInst = nullptr;
+HWND g_hTrayWnd = nullptr;
+HWND g_hSettingsWnd = nullptr;
+HWND g_hAboutWnd = nullptr;
+HANDLE g_supStopEvent = nullptr;
+HANDLE g_supervisorThread = nullptr;
+NOTIFYICONDATAW g_nid{};
+bool g_trayAdded = false;
+HICON g_hTrayIcon = nullptr;
+UINT g_msgTaskbarCreated = 0;
+UINT g_uiDpi = 96;
+HFONT g_uiFont = nullptr;
+HFONT g_uiBoldFont = nullptr;
+HFONT g_uiTitleFont = nullptr;
+HICON g_hAboutIcon = nullptr;
+bool g_trayExitRequested = false;
 
 std::wstring LogFilePath() {
     wchar_t dir[MAX_PATH] = {};
@@ -59,6 +119,12 @@ std::wstring ExeDir() {
     std::wstring s(path, n);
     size_t p = s.find_last_of(L"\\/");
     return p == std::wstring::npos ? L"." : s.substr(0, p);
+}
+
+std::wstring ExePath() {
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return std::wstring(path, n);
 }
 
 std::wstring EvName(const wchar_t* base, DWORD pid) {
@@ -180,23 +246,16 @@ bool SignalEvent(DWORD pid, const wchar_t* base) {
     return true;
 }
 
-int cmdRun() {
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, kAgentMutex);
-    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        CloseHandle(mutex);
-        return 0;
-    }
-    HANDLE stopEvent = CreateEventW(nullptr, TRUE, FALSE, kAgentStopEvent);
-    if (!stopEvent) return 1;
-    ResetEvent(stopEvent);
-    Log(L"supervisor started (dir=%ls)", ExeDir().c_str());
-
+// ============================================================================
+// Supervisor thread (inject / re-inject into the shell explorer process)
+// ============================================================================
+DWORD WINAPI SupervisorThreadProc(LPVOID) {
     DWORD lastTriedPid = 0;
     ULONGLONG lastTryTick = 0;
     DWORD wakePid = 0;
     ULONGLONG lastWakeTick = 0;
     for (;;) {
-        if (WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) break;
+        if (WaitForSingleObject(g_supStopEvent, 0) == WAIT_OBJECT_0) break;
         DWORD pid = FindShellExplorerPid();
         if (pid) {
             std::wstring boot = EvName(L"TaskbarSysMonV2Boot", pid);
@@ -220,10 +279,771 @@ int cmdRun() {
                 wakePid = 0;
             }
         }
-        WaitForSingleObject(stopEvent, 1000);
+        WaitForSingleObject(g_supStopEvent, 1000);
     }
+    if (g_hTrayWnd) PostMessageW(g_hTrayWnd, WM_APP_SUPERVISOR_STOPPED, 0, 0);
+    return 0;
+}
+
+// ============================================================================
+// Settings storage (same HKCU\Software\TaskbarSysMon values the widget reads)
+// ============================================================================
+struct UiConfig {
+    std::wstring placement = L"left";
+    int lines = 2;
+    bool show[5] = {true, true, true, true, true}; // temp, load, clock, power, fan
+    int gpuIndex = 0;
+    std::wstring itemOrder = L"temp,load,clock,power,fan";
+    int minVisible = 2;
+    int rotateSeconds = 2;
+};
+
+DWORD RegGetInt(HKEY key, const wchar_t* name, DWORD def) {
+    DWORD type = 0, data = 0, cb = sizeof(data);
+    LONG rc = RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(&data), &cb);
+    if (rc == ERROR_SUCCESS && type == REG_DWORD) return data;
+    if (rc == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        wchar_t buf[64] = {};
+        DWORD bcb = sizeof(buf), btype = 0;
+        if (RegQueryValueExW(key, name, nullptr, &btype, reinterpret_cast<LPBYTE>(buf), &bcb) == ERROR_SUCCESS)
+            return static_cast<DWORD>(_wtoi(buf));
+    }
+    return def;
+}
+
+std::wstring RegGetStr(HKEY key, const wchar_t* name, const wchar_t* def) {
+    wchar_t buf[1024] = {};
+    DWORD cb = sizeof(buf), type = 0;
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &cb) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        buf[ARRAYSIZE(buf) - 1] = 0;
+        return buf;
+    }
+    return def;
+}
+
+bool RegSetStr(HKEY key, const wchar_t* name, const std::wstring& value) {
+    return RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                          static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+bool RegSetInt(HKEY key, const wchar_t* name, DWORD value) {
+    return RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value)) == ERROR_SUCCESS;
+}
+
+const int kMetricCount = 5;
+const wchar_t* kMetricKeys[kMetricCount] = {L"temp", L"load", L"clock", L"power", L"fan"};
+const wchar_t* kMetricLabels[kMetricCount] = {
+    L"온도 (°C)", L"사용률 (%)", L"클럭 (GHz)", L"전력 (W)", L"팬 (RPM/%)"};
+
+void LoadUiConfig(UiConfig& c) {
+    c = UiConfig{};
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsRegKey, 0, KEY_READ, &key) == ERROR_SUCCESS) {
+        c.placement = RegGetStr(key, L"placement", L"left");
+        c.lines = RegGetInt(key, L"lines", 2) == 1 ? 1 : 2;
+        c.show[0] = RegGetInt(key, L"showTemp", 1) != 0;
+        c.show[1] = RegGetInt(key, L"showLoad", 1) != 0;
+        c.show[2] = RegGetInt(key, L"showClock", 1) != 0;
+        c.show[3] = RegGetInt(key, L"showPower", 1) != 0;
+        c.show[4] = RegGetInt(key, L"showFan", 1) != 0;
+        DWORD gi = RegGetInt(key, L"gpuIndex", 0);
+        c.gpuIndex = static_cast<int>(gi > 15 ? 15 : gi);
+        c.itemOrder = RegGetStr(key, L"itemOrder", L"temp,load,clock,power,fan");
+        DWORD mv = RegGetInt(key, L"minVisible", 2);
+        c.minVisible = (mv < 1 || mv > 5) ? 2 : static_cast<int>(mv);
+        DWORD rs = RegGetInt(key, L"rotateSeconds", 2);
+        c.rotateSeconds = (rs < 1 || rs > 10) ? 2 : static_cast<int>(rs);
+        RegCloseKey(key);
+    }
+    if (c.placement != L"left" && c.placement != L"right") c.placement = L"left";
+    if (!(c.show[0] || c.show[1] || c.show[2] || c.show[3] || c.show[4])) c.show[0] = true;
+    if (c.itemOrder.empty()) c.itemOrder = L"temp,load,clock,power,fan";
+}
+
+bool SaveUiConfig(const UiConfig& c) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kSettingsRegKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return false;
+    bool ok = true;
+    ok &= RegSetStr(key, L"placement", c.placement == L"right" ? L"right" : L"left");
+    ok &= RegSetInt(key, L"lines", c.lines == 1 ? 1u : 2u);
+    ok &= RegSetInt(key, L"showTemp", c.show[0] ? 1u : 0u);
+    ok &= RegSetInt(key, L"showLoad", c.show[1] ? 1u : 0u);
+    ok &= RegSetInt(key, L"showClock", c.show[2] ? 1u : 0u);
+    ok &= RegSetInt(key, L"showPower", c.show[3] ? 1u : 0u);
+    ok &= RegSetInt(key, L"showFan", c.show[4] ? 1u : 0u);
+    ok &= RegSetInt(key, L"gpuIndex", static_cast<DWORD>(c.gpuIndex < 0 ? 0 : c.gpuIndex));
+    ok &= RegSetStr(key, L"itemOrder", c.itemOrder.empty() ? L"temp,load,clock,power,fan" : c.itemOrder);
+    ok &= RegSetInt(key, L"minVisible", static_cast<DWORD>(c.minVisible));
+    ok &= RegSetInt(key, L"rotateSeconds", static_cast<DWORD>(c.rotateSeconds));
+    RegCloseKey(key);
+    return ok;
+}
+
+bool GetAutorunPref() {
+    wchar_t buf[1024] = {};
+    DWORD cb = sizeof(buf), type = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunRegKey, kRunValueName, RRF_RT_REG_SZ, &type, buf, &cb) == ERROR_SUCCESS;
+}
+
+bool SetAutorunPref(bool enable) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunRegKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return false;
+    bool ok = true;
+    if (enable) {
+        std::wstring cmd = L"\"" + ExePath() + L"\" run";
+        ok = RegSetStr(key, kRunValueName, cmd);
+    } else {
+        LONG rc = RegDeleteValueW(key, kRunValueName);
+        ok = (rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND);
+    }
+    RegCloseKey(key);
+    return ok;
+}
+
+std::vector<int> BuildOrderFromConfig(const UiConfig& c) {
+    std::vector<int> order;
+    auto add = [&](const std::wstring& tok) {
+        for (int i = 0; i < kMetricCount; ++i) {
+            if (c.show[i] && _wcsicmp(tok.c_str(), kMetricKeys[i]) == 0) {
+                bool dup = false;
+                for (int v : order) if (v == i) dup = true;
+                if (!dup) order.push_back(i);
+                return;
+            }
+        }
+    };
+    std::wstring tok;
+    for (wchar_t ch : c.itemOrder) {
+        if (ch == L',' || ch == L';' || iswspace(ch)) {
+            add(tok);
+            tok.clear();
+        } else {
+            tok.push_back(ch);
+        }
+    }
+    add(tok);
+    for (int i = 0; i < kMetricCount; ++i) {
+        if (!c.show[i]) continue;
+        bool have = false;
+        for (int v : order) if (v == i) have = true;
+        if (!have) order.push_back(i);
+    }
+    if (order.empty()) order.push_back(0);
+    return order;
+}
+
+std::wstring OrderToString(const std::vector<int>& order) {
+    std::wstring s;
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (i) s += L',';
+        s += kMetricKeys[order[i]];
+    }
+    return s;
+}
+
+// ============================================================================
+// UI helpers
+// ============================================================================
+int S(int px) { return MulDiv(px, static_cast<int>(g_uiDpi), 96); }
+
+void InitUiDpiAndFonts() {
+    HDC dc = GetDC(nullptr);
+    if (dc) {
+        g_uiDpi = static_cast<UINT>(GetDeviceCaps(dc, LOGPIXELSX));
+        ReleaseDC(nullptr, dc);
+    }
+    if (g_uiDpi < 96) g_uiDpi = 96;
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof(ncm);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
+        g_uiFont = CreateFontIndirectW(&ncm.lfMessageFont);
+    } else {
+        g_uiFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    }
+    LOGFONTW lf{};
+    if (g_uiFont && GetObjectW(g_uiFont, sizeof(lf), &lf)) {
+        lf.lfWeight = FW_SEMIBOLD;
+        g_uiBoldFont = CreateFontIndirectW(&lf);
+        lf.lfWeight = FW_BOLD;
+        lf.lfHeight = -MulDiv(15, static_cast<int>(g_uiDpi), 72);
+        g_uiTitleFont = CreateFontIndirectW(&lf);
+    }
+}
+
+void DestroyUiFonts() {
+    if (g_uiBoldFont) { DeleteObject(g_uiBoldFont); g_uiBoldFont = nullptr; }
+    if (g_uiTitleFont) { DeleteObject(g_uiTitleFont); g_uiTitleFont = nullptr; }
+    if (g_uiFont) {
+        if (g_uiFont != (HFONT)GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(g_uiFont);
+        g_uiFont = nullptr;
+    }
+}
+
+HWND MakeCtrl(HWND parent, DWORD exStyle, LPCWSTR cls, LPCWSTR text, DWORD style, int x, int y, int w, int h,
+              int id, HFONT font = nullptr) {
+    HWND c = CreateWindowExW(exStyle, cls, text, style | WS_CHILD | WS_VISIBLE, S(x), S(y), S(w), S(h), parent,
+                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_hInst, nullptr);
+    if (c && font) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    return c;
+}
+
+void CenterWindowOnWorkArea(HWND hwnd) {
+    RECT wr{};
+    if (!GetWindowRect(hwnd, &wr)) return;
+    RECT wa{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    int x = wa.left + ((wa.right - wa.left) - w) / 2;
+    int y = wa.top + ((wa.bottom - wa.top) - h) / 2;
+    SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void FillOrderList(HWND dlg, const std::vector<int>& order) {
+    HWND lb = GetDlgItem(dlg, IDC_SET_ORDER);
+    if (!lb) return;
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    for (int idx : order) {
+        int pos = static_cast<int>(SendMessageW(lb, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kMetricLabels[idx])));
+        if (pos >= 0) SendMessageW(lb, LB_SETITEMDATA, static_cast<WPARAM>(pos), static_cast<LPARAM>(idx));
+    }
+}
+
+std::vector<int> GetOrderList(HWND dlg) {
+    std::vector<int> out;
+    HWND lb = GetDlgItem(dlg, IDC_SET_ORDER);
+    if (!lb) return out;
+    int n = static_cast<int>(SendMessageW(lb, LB_GETCOUNT, 0, 0));
+    for (int i = 0; i < n; ++i) {
+        LRESULT d = SendMessageW(lb, LB_GETITEMDATA, static_cast<WPARAM>(i), 0);
+        if (d >= 0 && d < kMetricCount) out.push_back(static_cast<int>(d));
+    }
+    return out;
+}
+
+bool ReadCheckboxes(HWND dlg, bool show[5]) {
+    show[0] = IsDlgButtonChecked(dlg, IDC_SET_TEMP) == BST_CHECKED;
+    show[1] = IsDlgButtonChecked(dlg, IDC_SET_LOAD) == BST_CHECKED;
+    show[2] = IsDlgButtonChecked(dlg, IDC_SET_CLOCK) == BST_CHECKED;
+    show[3] = IsDlgButtonChecked(dlg, IDC_SET_POWER) == BST_CHECKED;
+    show[4] = IsDlgButtonChecked(dlg, IDC_SET_FAN) == BST_CHECKED;
+    return show[0] || show[1] || show[2] || show[3] || show[4];
+}
+
+void SyncListWithCheckboxes(HWND dlg) {
+    bool show[5] = {};
+    ReadCheckboxes(dlg, show);
+    std::vector<int> cur = GetOrderList(dlg);
+    std::vector<int> next;
+    for (int idx : cur) {
+        if (show[idx]) next.push_back(idx);
+    }
+    for (int i = 0; i < kMetricCount; ++i) {
+        if (!show[i]) continue;
+        bool have = false;
+        for (int v : next) if (v == i) have = true;
+        if (!have) next.push_back(i);
+    }
+    FillOrderList(dlg, next);
+}
+
+bool ReadSettingsControls(HWND dlg, UiConfig& c) {
+    c = UiConfig{};
+    int pi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_PLACEMENT, CB_GETCURSEL, 0, 0));
+    c.placement = (pi == 1) ? L"right" : L"left";
+    int li = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_LINES, CB_GETCURSEL, 0, 0));
+    c.lines = (li == 1) ? 1 : 2;
+    if (!ReadCheckboxes(dlg, c.show)) {
+        MessageBoxW(dlg, L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    std::vector<int> order = GetOrderList(dlg);
+    if (order.empty()) {
+        MessageBoxW(dlg, L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    c.itemOrder = OrderToString(order);
+    int mv = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_MINVIS, CB_GETCURSEL, 0, 0));
+    c.minVisible = (mv < 0) ? 2 : (mv + 1);
+    int rs = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_ROTATE, CB_GETCURSEL, 0, 0));
+    c.rotateSeconds = (rs < 0) ? 2 : (rs + 1);
+    int gi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_GPU, CB_GETCURSEL, 0, 0));
+    c.gpuIndex = (gi < 0) ? 0 : gi;
+    return true;
+}
+
+void SettingsApply(HWND dlg, bool closeAfter) {
+    UiConfig c;
+    if (!ReadSettingsControls(dlg, c)) return;
+    bool ok = SaveUiConfig(c);
+    bool autorun = IsDlgButtonChecked(dlg, IDC_SET_AUTORUN) == BST_CHECKED;
+    ok = SetAutorunPref(autorun) && ok;
+    SetDlgItemTextW(dlg, IDC_SET_STATUS, ok ? L"설정이 저장되었습니다." : L"설정 저장에 실패했습니다.");
+    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d gpu=%d autorun=%d",
+                c.placement.c_str(), c.lines, c.itemOrder.c_str(), c.minVisible, c.rotateSeconds, c.gpuIndex,
+                autorun ? 1 : 0);
+    if (ok && closeAfter) DestroyWindow(dlg);
+}
+
+void MoveOrderSelection(HWND dlg, int delta) {
+    HWND lb = GetDlgItem(dlg, IDC_SET_ORDER);
+    if (!lb) return;
+    int sel = static_cast<int>(SendMessageW(lb, LB_GETCURSEL, 0, 0));
+    int n = static_cast<int>(SendMessageW(lb, LB_GETCOUNT, 0, 0));
+    int target = sel + delta;
+    if (sel < 0 || target < 0 || target >= n) return;
+    std::vector<int> order = GetOrderList(dlg);
+    if (sel >= static_cast<int>(order.size()) || target >= static_cast<int>(order.size())) return;
+    std::swap(order[sel], order[target]);
+    FillOrderList(dlg, order);
+    SendMessageW(lb, LB_SETCURSEL, static_cast<WPARAM>(target), 0);
+    SetFocus(lb);
+}
+
+LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            HFONT f = g_uiFont ? g_uiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT fb = g_uiBoldFont ? g_uiBoldFont : f;
+            // Group 1: taskbar placement / lines
+            MakeCtrl(hwnd, 0, L"BUTTON", L"작업표시줄", BS_GROUPBOX, 12, 8, 436, 62, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"배치:", SS_LEFT, 28, 34, 42, 18, 0, f);
+            HWND place = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 72, 29, 140, 200,
+                                  IDC_SET_PLACEMENT, f);
+            SendMessageW(place, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"왼쪽 (날씨·위젯 옆)"));
+            SendMessageW(place, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"오른쪽 (앱 아이콘·트레이 사이)"));
+            MakeCtrl(hwnd, 0, L"STATIC", L"줄 수:", SS_LEFT, 232, 34, 42, 18, 0, f);
+            HWND lines = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 278, 29, 90, 200,
+                                  IDC_SET_LINES, f);
+            SendMessageW(lines, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"2줄"));
+            SendMessageW(lines, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"1줄"));
+
+            // Group 2: items + priority order
+            MakeCtrl(hwnd, 0, L"BUTTON", L"표시 항목", BS_GROUPBOX, 12, 78, 436, 214, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[0], BS_AUTOCHECKBOX | WS_TABSTOP, 28, 100, 86, 20, IDC_SET_TEMP, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[1], BS_AUTOCHECKBOX | WS_TABSTOP, 120, 100, 96, 20, IDC_SET_LOAD, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[2], BS_AUTOCHECKBOX | WS_TABSTOP, 222, 100, 92, 20, IDC_SET_CLOCK, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[3], BS_AUTOCHECKBOX | WS_TABSTOP, 320, 100, 86, 20, IDC_SET_POWER, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", kMetricLabels[4], BS_AUTOCHECKBOX | WS_TABSTOP, 28, 124, 110, 20, IDC_SET_FAN, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"우선순위 (왼쪽 → 오른쪽)", SS_LEFT, 28, 150, 240, 18, 0, f);
+            HWND lb = MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"LISTBOX", L"",
+                               LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP | LBS_NOINTEGRALHEIGHT, 28, 170, 240, 96,
+                               IDC_SET_ORDER, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"▲ 위로", BS_PUSHBUTTON | WS_TABSTOP, 284, 170, 64, 26, IDC_SET_UP, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"▼ 아래로", BS_PUSHBUTTON | WS_TABSTOP, 284, 202, 64, 26, IDC_SET_DOWN, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"항목을 켜면\r\n목록에 추가,\r\n위/아래로\r\n순서 변경", SS_LEFT,
+                     356, 170, 84, 82, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"목록 순서가 작업표시줄의 왼쪽 → 오른쪽 우선순위입니다.", SS_LEFT, 28, 274, 410,
+                     18, 0, f);
+
+            // Group 3: narrow slot / GPU
+            MakeCtrl(hwnd, 0, L"BUTTON", L"좁은 슬롯 · GPU", BS_GROUPBOX, 12, 304, 436, 104, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"최소 고정 열:", SS_LEFT, 28, 330, 76, 18, 0, f);
+            HWND mv = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 108, 325, 56, 200,
+                               IDC_SET_MINVIS, f);
+            for (int i = 1; i <= 5; ++i) {
+                wchar_t b[8];
+                swprintf_s(b, L"%d", i);
+                SendMessageW(mv, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
+            }
+            MakeCtrl(hwnd, 0, L"STATIC", L"회전 간격:", SS_LEFT, 190, 330, 70, 18, 0, f);
+            HWND rs = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 264, 325, 74, 200,
+                               IDC_SET_ROTATE, f);
+            for (int i = 1; i <= 10; ++i) {
+                wchar_t b[16];
+                swprintf_s(b, L"%d초", i);
+                SendMessageW(rs, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
+            }
+            MakeCtrl(hwnd, 0, L"STATIC", L"GPU 인덱스:", SS_LEFT, 28, 368, 76, 18, 0, f);
+            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 108, 363, 56, 240,
+                                IDC_SET_GPU, f);
+            for (int i = 0; i <= 15; ++i) {
+                wchar_t b[8];
+                swprintf_s(b, L"%d", i);
+                SendMessageW(gpu, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
+            }
+            MakeCtrl(hwnd, 0, L"STATIC", L"0 = 첫 번째 GPU (다중 GPU일 때 선택)", SS_LEFT, 176, 368, 260, 18, 0, f);
+
+            // Autostart + status + buttons
+            MakeCtrl(hwnd, 0, L"BUTTON", L"Windows 시작 시 자동 실행", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20,
+                     IDC_SET_AUTORUN, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 422, 208, 18, IDC_SET_STATUS, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"확인", BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 448, 64, 28, IDC_SET_OK, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"적용", BS_PUSHBUTTON | WS_TABSTOP, 312, 448, 64, 28, IDC_SET_APPLY, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"취소", BS_PUSHBUTTON | WS_TABSTOP, 384, 448, 64, 28, IDC_SET_CANCEL, f);
+            (void)fb;
+
+            UiConfig c;
+            LoadUiConfig(c);
+            SendDlgItemMessageW(hwnd, IDC_SET_PLACEMENT, CB_SETCURSEL, c.placement == L"right" ? 1 : 0, 0);
+            SendDlgItemMessageW(hwnd, IDC_SET_LINES, CB_SETCURSEL, c.lines == 1 ? 1 : 0, 0);
+            CheckDlgButton(hwnd, IDC_SET_TEMP, c.show[0] ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_LOAD, c.show[1] ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_CLOCK, c.show[2] ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_POWER, c.show[3] ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_FAN, c.show[4] ? BST_CHECKED : BST_UNCHECKED);
+            FillOrderList(hwnd, BuildOrderFromConfig(c));
+            SendDlgItemMessageW(hwnd, IDC_SET_MINVIS, CB_SETCURSEL, c.minVisible - 1, 0);
+            SendDlgItemMessageW(hwnd, IDC_SET_ROTATE, CB_SETCURSEL, c.rotateSeconds - 1, 0);
+            SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, c.gpuIndex, 0);
+            CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
+            (void)lb;
+            return 0;
+        }
+        case WM_COMMAND: {
+            int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (id == IDC_SET_OK) {
+                SettingsApply(hwnd, true);
+            } else if (id == IDC_SET_APPLY) {
+                SettingsApply(hwnd, false);
+            } else if (id == IDC_SET_CANCEL) {
+                DestroyWindow(hwnd);
+            } else if (id == IDC_SET_UP) {
+                MoveOrderSelection(hwnd, -1);
+            } else if (id == IDC_SET_DOWN) {
+                MoveOrderSelection(hwnd, +1);
+            } else if (id >= IDC_SET_TEMP && id <= IDC_SET_FAN && code == BN_CLICKED) {
+                SyncListWithCheckboxes(hwnd);
+            } else if (id == IDC_SET_ORDER && code == LBN_DBLCLK) {
+                // no-op
+            }
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            if (g_hSettingsWnd == hwnd) g_hSettingsWnd = nullptr;
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+// ============================================================================
+// About window
+// ============================================================================
+LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            HFONT f = g_uiFont ? g_uiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT ft = g_uiTitleFont ? g_uiTitleFont : (g_uiBoldFont ? g_uiBoldFont : f);
+            HICON big = static_cast<HICON>(LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, S(48), S(48),
+                                                     LR_DEFAULTCOLOR));
+            g_hAboutIcon = big;
+            HWND ic = MakeCtrl(hwnd, 0, L"STATIC", L"", SS_ICON | SS_REALSIZEIMAGE, 24, 22, 48, 48, 0, f);
+            if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
+            HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
+            (void)title;
+            MakeCtrl(hwnd, 0, L"STATIC", L"v0.1.0  ·  v2 네이티브", SS_LEFT, 88, 52, 320, 18, 0, f);
+            const wchar_t* body =
+                L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
+                L"v2는 자체 에이전트가 explorer.exe에 bootstrap DLL을 주입하고,\r\n"
+                L"위젯 DLL이 작업표시줄의 DWM 밴드에 캡슐을 표시합니다.\r\n"
+                L"\r\n"
+                L"구성 요소\r\n"
+                L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
+                L"· TaskbarSysMonSvc + PawnIO — CPU 온도·전력·팬 RPM 센서\r\n"
+                L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
+                L"· PawnIO 드라이버 (GPL-2.0, 별도 설치)\r\n"
+                L"\r\n"
+                L"GitHub: https://github.com/newclear-ui/taskbar-sysmon";
+            MakeCtrl(hwnd, 0, L"STATIC", body, SS_LEFT, 24, 88, 392, 204, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"GitHub 열기", BS_PUSHBUTTON | WS_TABSTOP, 24, 312, 96, 28, IDC_ABOUT_GITHUB, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"닫기", BS_DEFPUSHBUTTON | WS_TABSTOP, 352, 312, 64, 28, IDC_ABOUT_CLOSE, f);
+            return 0;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wParam) == IDC_ABOUT_CLOSE) {
+                DestroyWindow(hwnd);
+            } else if (LOWORD(wParam) == IDC_ABOUT_GITHUB) {
+                ShellExecuteW(hwnd, L"open", L"https://github.com/newclear-ui/taskbar-sysmon", nullptr, nullptr,
+                              SW_SHOWNORMAL);
+            }
+            return 0;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            if (g_hAboutIcon) {
+                DestroyIcon(g_hAboutIcon);
+                g_hAboutIcon = nullptr;
+            }
+            if (g_hAboutWnd == hwnd) g_hAboutWnd = nullptr;
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void EnsureUiClasses() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    WNDCLASSW wc{};
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = SettingsWndProc;
+    wc.hInstance = g_hInst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    wc.lpszClassName = kSettingsWndClass;
+    wc.hIcon = static_cast<HICON>(LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+                                             GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = AboutWndProc;
+    wc.lpszClassName = kAboutWndClass;
+    RegisterClassW(&wc);
+}
+
+HWND CreateFixedWindow(LPCWSTR cls, LPCWSTR title, int clientW, int clientH, HWND owner) {
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    DWORD exStyle = WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT;
+    RECT r{0, 0, S(clientW), S(clientH)};
+    using AdjustWindowRectExForDpi_t = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    static auto pAdjustForDpi = reinterpret_cast<AdjustWindowRectExForDpi_t>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi"));
+    if (pAdjustForDpi) pAdjustForDpi(&r, style, FALSE, exStyle, g_uiDpi);
+    else AdjustWindowRectEx(&r, style, FALSE, exStyle);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    RECT wa{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int x = wa.left + ((wa.right - wa.left) - w) / 2;
+    int y = wa.top + ((wa.bottom - wa.top) - h) / 2;
+    return CreateWindowExW(exStyle, cls, title, style, x, y, w, h, owner, nullptr, g_hInst, nullptr);
+}
+
+void BringToFront(HWND h) {
+    if (!h) return;
+    ShowWindow(h, SW_SHOWNORMAL);
+    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetForegroundWindow(h);
+    SetFocus(h);
+}
+
+void OpenSettingsWindow() {
+    if (g_hSettingsWnd && IsWindow(g_hSettingsWnd)) {
+        BringToFront(g_hSettingsWnd);
+        return;
+    }
+    EnsureUiClasses();
+    HWND h = CreateFixedWindow(kSettingsWndClass, L"Taskbar SysMon 설정", 460, 488, g_hTrayWnd);
+    if (!h) {
+        Log(L"settings window creation failed gle=%lu", GetLastError());
+        return;
+    }
+    g_hSettingsWnd = h;
+    BringToFront(h);
+}
+
+void OpenAboutWindow() {
+    if (g_hAboutWnd && IsWindow(g_hAboutWnd)) {
+        BringToFront(g_hAboutWnd);
+        return;
+    }
+    EnsureUiClasses();
+    HWND h = CreateFixedWindow(kAboutWndClass, L"About Taskbar SysMon", 440, 360, g_hTrayWnd);
+    if (!h) {
+        Log(L"about window creation failed gle=%lu", GetLastError());
+        return;
+    }
+    g_hAboutWnd = h;
+    BringToFront(h);
+}
+
+// ============================================================================
+// Tray icon + tray window
+// ============================================================================
+void RemoveTrayIcon() {
+    if (g_trayAdded) {
+        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        g_trayAdded = false;
+    }
+    if (g_hTrayIcon) {
+        DestroyIcon(g_hTrayIcon);
+        g_hTrayIcon = nullptr;
+    }
+}
+
+bool AddTrayIcon() {
+    if (g_hTrayIcon) {
+        DestroyIcon(g_hTrayIcon);
+        g_hTrayIcon = nullptr;
+    }
+    g_hTrayIcon = static_cast<HICON>(LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+                                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                LR_DEFAULTCOLOR));
+    ZeroMemory(&g_nid, sizeof(g_nid));
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = g_hTrayWnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = WM_APP_TRAY;
+    g_nid.hIcon = g_hTrayIcon;
+    wcscpy_s(g_nid.szTip, L"Taskbar SysMon — CPU/GPU 모니터");
+    if (Shell_NotifyIconW(NIM_ADD, &g_nid)) {
+        g_trayAdded = true;
+        return true;
+    }
+    g_trayAdded = false;
+    Log(L"Shell_NotifyIcon NIM_ADD failed");
+    return false;
+}
+
+void ShowTrayMenu(HWND hwnd) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"설정(&S)...");
+    AppendMenuW(menu, MF_STRING, IDM_ABOUT, L"About(&A)...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_RESTART, L"위젯 다시 시작(&R)");
+    AppendMenuW(menu, MF_STRING, IDM_EXIT, L"종료(&X)");
+    SetMenuDefaultItem(menu, IDM_SETTINGS, FALSE);
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd);
+    TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, hwnd, nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+}
+
+void UnloadWidgetNow() {
+    DWORD pid = FindShellExplorerPid();
+    if (!pid) return;
+    if (!EventExists(EvName(L"TaskbarSysMonV2Boot", pid))) return;
+    SignalEvent(pid, L"TaskbarSysMonV2Stop");
+    WaitEventExists(EvName(L"TaskbarSysMonV2Loaded", pid), false, 3000);
+}
+
+void ExitFromTray() {
+    if (g_trayExitRequested) return;
+    g_trayExitRequested = true;
+    Log(L"exit requested from tray");
+    if (g_supStopEvent) SetEvent(g_supStopEvent);
+    if (g_supervisorThread) WaitForSingleObject(g_supervisorThread, 3000);
+    UnloadWidgetNow();
+    if (g_hTrayWnd) PostMessageW(g_hTrayWnd, WM_CLOSE, 0, 0);
+}
+
+LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == g_msgTaskbarCreated && msg != 0) {
+        // Explorer restarted: the old tray icon is gone, add it again.
+        Log(L"TaskbarCreated received; re-adding tray icon");
+        RemoveTrayIcon();
+        AddTrayIcon();
+        return 0;
+    }
+    switch (msg) {
+        case WM_APP_SUPERVISOR_STOPPED:
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            return 0;
+        case WM_APP_TRAY: {
+            UINT ev = LOWORD(lParam);
+            if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+                ShowTrayMenu(hwnd);
+            } else if (ev == WM_LBUTTONDBLCLK) {
+                OpenSettingsWindow();
+            }
+            return 0;
+        }
+        case WM_COMMAND: {
+            switch (LOWORD(wParam)) {
+                case IDM_SETTINGS: OpenSettingsWindow(); break;
+                case IDM_ABOUT: OpenAboutWindow(); break;
+                case IDM_RESTART: {
+                    DWORD pid = FindShellExplorerPid();
+                    if (pid && SignalEvent(pid, L"TaskbarSysMonV2Reload")) Log(L"tray: widget restart requested");
+                    break;
+                }
+                case IDM_EXIT: ExitFromTray(); break;
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            RemoveTrayIcon();
+            if (g_hSettingsWnd) DestroyWindow(g_hSettingsWnd);
+            if (g_hAboutWnd) DestroyWindow(g_hAboutWnd);
+            g_hTrayWnd = nullptr;
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+bool CreateTrayWindow() {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = TrayWndProc;
+    wc.hInstance = g_hInst;
+    wc.lpszClassName = kTrayWndClass;
+    wc.hIcon = static_cast<HICON>(LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+                                             GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    g_hTrayWnd = CreateWindowExW(0, kTrayWndClass, L"TaskbarSysMonV2Agent", WS_OVERLAPPED, 0, 0, 0, 0, nullptr,
+                                 nullptr, g_hInst, nullptr);
+    if (!g_hTrayWnd) {
+        Log(L"tray window creation failed gle=%lu", GetLastError());
+        return false;
+    }
+    AddTrayIcon();
+    return true;
+}
+
+// ============================================================================
+// Commands
+// ============================================================================
+int cmdRun() {
+    SetProcessDPIAware();
+    g_hInst = GetModuleHandleW(nullptr);
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, kAgentMutex);
+    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return 0;
+    }
+    g_supStopEvent = CreateEventW(nullptr, TRUE, FALSE, kAgentStopEvent);
+    if (!g_supStopEvent) return 1;
+    ResetEvent(g_supStopEvent);
+    g_trayExitRequested = false;
+    InitUiDpiAndFonts();
+    Log(L"supervisor started (dir=%ls)", ExeDir().c_str());
+
+    bool haveTray = CreateTrayWindow();
+    g_supervisorThread = CreateThread(nullptr, 0, SupervisorThreadProc, nullptr, 0, nullptr);
+
+    if (haveTray) {
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (g_hSettingsWnd && IsWindow(g_hSettingsWnd) && IsDialogMessageW(g_hSettingsWnd, &msg)) continue;
+            if (g_hAboutWnd && IsWindow(g_hAboutWnd) && IsDialogMessageW(g_hAboutWnd, &msg)) continue;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    } else {
+        // Fallback: run without UI if the tray window could not be created.
+        if (g_supervisorThread) WaitForSingleObject(g_supervisorThread, INFINITE);
+    }
+
+    if (g_supStopEvent) SetEvent(g_supStopEvent);
+    if (g_supervisorThread) {
+        WaitForSingleObject(g_supervisorThread, 3000);
+        CloseHandle(g_supervisorThread);
+        g_supervisorThread = nullptr;
+    }
+    if (g_hTrayWnd && IsWindow(g_hTrayWnd)) DestroyWindow(g_hTrayWnd);
+    DestroyUiFonts();
+    if (g_supStopEvent) { CloseHandle(g_supStopEvent); g_supStopEvent = nullptr; }
     Log(L"supervisor stopped");
-    CloseHandle(stopEvent);
     if (mutex) CloseHandle(mutex);
     return 0;
 }
@@ -242,7 +1062,6 @@ int cmdReload() {
     bool hadLoaded = EventExists(loaded);
     if (!SignalEvent(pid, L"TaskbarSysMonV2Reload")) {
         Log(L"reload: no reload event for pid=%lu", pid);
-        // Bootstrap might be idle after unload; wake it via reload event created at startup.
         return 1;
     }
     if (hadLoaded) {
@@ -281,9 +1100,12 @@ int cmdWake() {
 
 int cmdStop() {
     HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, kAgentStopEvent);
-    if (!h) return 0;
-    SetEvent(h);
-    CloseHandle(h);
+    if (h) {
+        SetEvent(h);
+        CloseHandle(h);
+    }
+    HWND tray = FindWindowW(kTrayWndClass, nullptr);
+    if (tray) PostMessageW(tray, WM_CLOSE, 0, 0);
     return 0;
 }
 
@@ -294,9 +1116,11 @@ int cmdStatus() {
     HANDLE agent = OpenMutexW(SYNCHRONIZE, FALSE, kAgentMutex);
     bool supervisor = agent != nullptr;
     if (agent) CloseHandle(agent);
+    bool tray = FindWindowW(kTrayWndClass, nullptr) != nullptr;
+    bool autorun = GetAutorunPref();
     wchar_t buf[512];
-    swprintf_s(buf, L"explorer_pid=%lu bootstrap=%d widget_loaded=%d supervisor=%d\n",
-               pid, boot ? 1 : 0, loaded ? 1 : 0, supervisor ? 1 : 0);
+    swprintf_s(buf, L"explorer_pid=%lu bootstrap=%d widget_loaded=%d supervisor=%d tray=%d autorun=%d\n", pid,
+               boot ? 1 : 0, loaded ? 1 : 0, supervisor ? 1 : 0, tray ? 1 : 0, autorun ? 1 : 0);
     char abuf[512];
     int n = WideCharToMultiByte(CP_ACP, 0, buf, -1, abuf, sizeof(abuf), nullptr, nullptr);
     if (n > 1) {
@@ -310,9 +1134,17 @@ int cmdStatus() {
     return loaded ? 0 : 1;
 }
 
+int cmdOpenUi(WPARAM cmd) {
+    HWND tray = FindWindowW(kTrayWndClass, nullptr);
+    if (!tray) return 1;
+    PostMessageW(tray, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+    return 0;
+}
+
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
+    g_hInst = hInstance;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::wstring cmd = L"run";
@@ -326,5 +1158,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (cmd == L"wake") return cmdWake();
     if (cmd == L"stop") return cmdStop();
     if (cmd == L"status") return cmdStatus();
+    if (cmd == L"settings") return cmdOpenUi(IDM_SETTINGS);
+    if (cmd == L"about") return cmdOpenUi(IDM_ABOUT);
     return 2;
 }

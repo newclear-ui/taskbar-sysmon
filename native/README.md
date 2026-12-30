@@ -1,14 +1,14 @@
-# Taskbar SysMon v2 — 네이티브 구현 (Windhawk 없음)
+# Taskbar SysMon v2 — 네이티브 구현
 
-v2는 v1(Windhawk 모드, [`../windhawk/`](../windhawk/README.md))의 기능을 **Windhawk 없이**
-직접 Windows 셸(`explorer.exe`)에 구현한 버전입니다. v1 소스·설정은 그대로 보존되어 있으며
+v2는 v1(Windhawk 모드, [`../windhawk/`](../windhawk/README.md))의 기능을 직접 Windows 셸
+(`explorer.exe`)에 구현한 버전입니다. v1 소스·설정은 그대로 보존되어 있으며
 아래 전환 스크립트로 언제든 오갈 수 있습니다.
 
 ## 구성
 
 | 파일 | 역할 |
 |---|---|
-| `agent/TaskbarSysMonV2Agent.cpp` → `TaskbarSysMonV2Agent.exe` | 사용자 세션 상주 감시자. 테스트 작업표시줄 창(`Shell_TrayWnd`)을 소유한 `explorer.exe` PID를 찾아 `TaskbarSysMonV2Bootstrap.dll`을 주입(`CreateRemoteThread` + `LoadLibraryW`)하고, explorer가 재시작되면 자동으로 다시 주입합니다. 트레이/콘솔 창 없음. |
+| `agent/TaskbarSysMonV2Agent.cpp` → `TaskbarSysMonV2Agent.exe` | 사용자 세션 상주 감시자 + **트레이 아이콘 / 설정 창 / About 창**. 테스트 작업표시줄 창(`Shell_TrayWnd`)을 소유한 `explorer.exe` PID를 찾아 `TaskbarSysMonV2Bootstrap.dll`을 주입(`CreateRemoteThread` + `LoadLibraryW`)하고, explorer가 재시작되면 자동으로 다시 주입합니다. 트레이 아이콘에서 설정·About·위젯 다시 시작·종료를 제공합니다. |
 | `bootstrap/TaskbarSysMonV2Bootstrap.cpp` → `TaskbarSysMonV2Bootstrap.dll` | explorer 프로세스 안에 상주하는 작은 로더. 같은 폴더의 `TaskbarSysMonV2Widget.dll`을 로드해 위젯 스레드를 실행하고, 업데이트(`.new` 파일/Reload 이벤트) 시 explorer 재시작 없이 위젯만 다시 로드합니다. |
 | `widget/TaskbarSysMonWidget.cpp` → `TaskbarSysMonV2Widget.dll` | v1 Windhawk 모드(`windhawk/taskbar-sysmon.wh.cpp`)의 렌더러·센서·앵커 로직을 그대로 포팅한 위젯. explorer 프로세스 안에서 `CreateWindowInBand(..., ZBID_IMMERSIVE_NOTIFICATION)`로 작업표시줄 밴드에 레이어드 창을 만들고 그립니다. |
 | `install-v2.ps1` | v2 설치/전환(관리자). 파일 복사, 설정 시드, 자동 시작 등록, v1 Windhawk 모드 비활성화, 에이전트 시작. |
@@ -63,12 +63,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 > `TaskbarSysMonV2Bootstrap.dll`은 explorer가 로드 중이면 파일 교체가 불가능합니다.
 > 업데이트 시 "Could not replace TaskbarSysMonV2Bootstrap.dll" 경고가 나오면 explorer를 한 번
-> 재시작(또는 재부팅)하면 새 부트스트랩이 주입됩니다. 위젯 DLL은 `.new` + reload로 무재시작 교체됩니다.
+> 재시작(또는 재부팅)하면 새 부트스트랩이 주입됩니다. `TaskbarSysMonV2Widget.dll`은 위젯이
+> 내려간 상태(설치 스크립트가 Stop 이벤트로 중지)에서 교체됩니다. `.new` 파일 자동 교체는
+> 설치 폴더가 현재 사용자에게 쓰기 가능한 경우(개발 빌드 폴더 등)에만 동작하며,
+> `C:\Program Files\...` 설치본은 `install-v2.ps1`(관리자)로 업데이트합니다.
 
-## 설정
+## 트레이 아이콘 · 설정 · About
 
-`HKCU\Software\TaskbarSysMon` (v1의 Windhawk 레지스트리와 동일한 이름/의미). 위젯이 1초마다
-다시 읽으므로 즉시 반영됩니다.
+`TaskbarSysMonV2Agent.exe`가 알림 영역(트레이)에 아이콘을 표시합니다.
+
+- **우클릭 메뉴**: `설정...`, `About...`, `위젯 다시 시작`, `종료`
+- **왼쪽 더블클릭**: 설정 창 열기
+- **설정 창** (`HKCU\Software\TaskbarSysMon`에 즉시 저장, 위젯이 1초 내 반영)
+  - 배치: 왼쪽(날씨·위젯 옆) / 오른쪽(앱 아이콘·트레이 사이)
+  - 줄 수: 2줄 / 1줄
+  - 표시 항목: 온도·사용률·클럭·전력·팬 (최소 1개)
+  - 우선순위: 목록 + ▲ 위로 / ▼ 아래로 (왼쪽→오른쪽 순서)
+  - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
+  - GPU 인덱스(0~15, 0 = 첫 번째 GPU)
+  - Windows 시작 시 자동 실행 (`HKCU\...\Run` 값 `TaskbarSysMonV2Agent`)
+- **About 창**: 버전·구성 요소·라이선스·GitHub 링크(별도 창, "GitHub 열기" 버튼)
+- **종료**: 트레이 종료 시 위젯을 내리고 감시자를 종료합니다. 자동 실행을 꺼 두지 않으면 다음 로그온에 다시 시작합니다.
+
+![settings](../docs/screenshots/native-v2-settings.png)
+
+![about](../docs/screenshots/native-v2-about.png)
+
+## 설정 (명령줄)
 
 ```powershell
 .\native\set-settings.ps1 -Placement left      # left | right
@@ -91,25 +112,46 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 ## 에이전트 명령 (개발용)
 
-`TaskbarSysMonV2Agent.exe <명령>`: `run`(감시자, 자동 시작), `inject`, `reload`, `unload`, `wake`,
-`stop`, `status`. 위젯 DLL 업데이트는 `TaskbarSysMonV2Widget.dll.new`을 같은 폴더에 두고
-`reload`(또는 Reload 이벤트)를 보내면 explorer 재시작 없이 교체됩니다.
+`TaskbarSysMonV2Agent.exe <명령>`: `run`(감시자 + 트레이, 자동 시작), `inject`, `reload`, `unload`, `wake`,
+`stop`, `status`, `settings`(설정 창 열기), `about`(About 창 열기). 설치 폴더가 쓰기 가능하면
+`TaskbarSysMonV2Widget.dll.new`을 두고 `reload`(또는 Reload 이벤트)를 보내 explorer 재시작 없이
+위젯을 교체할 수 있습니다.
 
 ## 검증한 기능 (v2, 실제 실행 확인)
 
-- explorer.exe 주입 + `CreateWindowInBand(ZBID_IMMERSIVE_NOTIFICATION)` 표시 (Windhawk 미사용)
+### R-5800X3D (MSI X570 + Ryzen 7 5800X3D + RTX 3080 Ti)
+- explorer.exe 주입 + `CreateWindowInBand(ZBID_IMMERSIVE_NOTIFICATION)` 표시 (자체 에이전트 + bootstrap)
 - 왼쪽 배치(5열 전체), 오른쪽 배치(좁은 슬롯에서 자동 접기 + 회전), `-Placement` 변경 라이브 반영
 - 2줄 / 1줄, 항목 표시 on/off, `itemOrder` 순서 변경
 - 좁은 슬롯 접기 + 회전 (`rotateSeconds=2`, 2초마다 클럭→전력→팬 순환 확인)
 - PawnIO 서비스 연동: CPU 온도·패키지 전력·팬 RPM (Core Temp 없이)
 - 동적 색상(온도 70°C 시 앰버), 클릭 통과, 1초 폴링
+- **우클릭 메뉴 등으로 작업표시줄 UI가 바뀌어도 위젯이 왼쪽 끝으로 튀지 않음**: UIA가
+  `WidgetsButton`/앱 아이콘을 일시적으로 못 찾으면 마지막 정상 좌표를 캐시해 사용하고, 캐시가
+  없을 때도 날씨·위젯 영역(논리 176px)을 비워 둠 — MS 날씨 위젯 침범 방지 (작업표시줄 우클릭
+  메뉴를 연 상태에서 위젯이 날씨 오른쪽에 그대로 유지되는 것 확인)
+- **트레이 아이콘 + 설정 창 + About 창**: 우클릭 메뉴(설정/About/위젯 다시 시작/종료),
+  설정 저장 즉시 반영, About 텍스트 전체 표시 확인
 - explorer.exe 재시작 시 에이전트가 새 PID에 자동 재주입 (5초 이내 복구)
 - v2 → v1 → v2 전환 (`restore-v1.ps1` / `install-v2.ps1`) 동작, 전환 후 위젯 재개
+
+### R-5600G (ASRock B550M Phantom Gaming 4 + Ryzen 5 5600G, iGPU 전용) — 2026-12-31
+- PawnIO 자동 설치 + `TaskbarSysMonSvc` 등록(LocalSystem, 자동 시작) — CPU 온도/전력/팬 정상
+  (Nuvoton NCT6796DR, 슬롯 0(0x2E), 0xD4/rev0x2A, 팬 인덱스 1, TjMax 95°C)
+- v2를 `C:\Program Files\TaskbarSysMon\v2\`에 설치, HKCU 설정/자동 시작 등록, 세션 4(newcl)에서 에이전트 실행
+- 작업표시줄 왼쪽 슬롯에 CPU 행 표시: `61~65°C · 15~17% · 4.44GHz · 25~30W · 1847~1926 RPM`
+- **GPU 행 자동 숨김**: NVIDIA가 없는 시스템(AMD Radeon iGPU)에서는 GPU 지표가 전혀 없으므로
+  `—` 대시 행을 표시하지 않고 CPU 행만 작업표시줄 중앙에 정렬해 표시
+- 1줄 모드 정상(CPU만 컴팩트 표시), explorer.exe 강제 재시작 후 새 PID에 자동 재주입·복구 확인
+- 새 위젯(날씨 침범 방지) + 새 에이전트(트레이/설정/About)로 갱신 후 정상 동작 확인
+- 스크린샷: `../docs/screenshots/native-v2-5600g.png`
 
 ## 제한
 
 - v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창. CPU 센서는 AMD Ryzen +
   Nuvoton NCT679x 기준, AMD/Intel GPU 센서는 미구현.
+  - NVIDIA GPU가 없는 시스템(예: 5600G iGPU)에서는 GPU 행을 자동으로 숨깁니다. AMD/Intel GPU 지표를
+    표시하려면 ADL/IGCL 백엔드 구현이 필요합니다.
 - v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하는 방식이라 일부 보안 소프트웨어/정책 환경에서는
   차단될 수 있습니다. (외부 네트워크 통신 없음, 파일은 `C:\Program Files\TaskbarSysMon\v2\`)
 - 에이전트는 로그온 시 `HKCU\...\Run`으로 시작합니다. v2를 완전히 제거하려면 `restore-v1.ps1` 실행 후

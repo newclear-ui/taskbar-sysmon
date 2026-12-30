@@ -6,7 +6,7 @@ Windows 11 작업표시줄 안에 CPU·GPU 모니터 캡슐을 표시하는 경�
 | 버전 | 방식 | 위치 | 현재 상태 |
 |---|---|---|---|
 | **v1** | **Windhawk 모드** — Windhawk "mods as tools" 패턴(격리된 `explorer.exe -tool-mod` 도우미 프로세스) | [`windhawk/`](windhawk/README.md) | 보존 (파일·설정 유지, 현재 비활성화) |
-| **v2** | **네이티브** — Windhawk 없이 자체 에이전트가 explorer.exe에 bootstrap DLL을 주입, 위젯 DLL이 explorer 프로세스 안에서 표시 | [`native/`](native/README.md) | **현재 설치·실행 중** |
+| **v2** | **네이티브** — 자체 에이전트가 explorer.exe에 bootstrap DLL을 주입, 위젯 DLL이 explorer 프로세스 안에서 표시 + 트레이 아이콘·설정·About | [`native/`](native/README.md) | **현재 설치·실행 중** |
 
 두 버전 모두 같은 DWM 밴드(`ZBID_IMMERSIVE_NOTIFICATION`)에 레이어드 창을 만들어
 Start 버튼·작업표시줄 아이콘·트레이와 겹치지 않으면서 작업표시줄 일체형으로 표시하고,
@@ -16,9 +16,9 @@ Start 버튼·작업표시줄 아이콘·트레이와 겹치지 않으면서 작
 
 - 네이티브 소스: [`native/`](native/README.md) (`native/install-v2.ps1`, `native/restore-v1.ps1`, `native/set-settings.ps1`)
 - PawnIO 센서 서비스: [`service/`](service/README.md) (`service/install-service.ps1`)
-- 요구 사항: Windows 11 x64 + [PawnIO](https://pawnio.eu/) (서비스 설치 스크립트가 자동 설치) — **Windhawk 불필요**
+- 요구 사항: Windows 11 x64 + [PawnIO](https://pawnio.eu/) (서비스 설치 스크립트가 자동 설치)
 - 설치 위치: `C:\Program Files\TaskbarSysMon\v2\` + 로그온 시 `HKCU\...\Run`으로 에이전트 자동 시작
-- 설정: `HKCU\Software\TaskbarSysMon` (`native\set-settings.ps1` 또는 레지스트리, 1초 내 즉시 반영)
+- 설정: 트레이 아이콘 우클릭 → `설정...` / `About...` 또는 `HKCU\Software\TaskbarSysMon` (`native\set-settings.ps1`, 1초 내 즉시 반영)
 
 실제 실행 화면 (v2 네이티브, 2560×1440 125%):
 
@@ -30,14 +30,28 @@ Start 버튼·작업표시줄 아이콘·트레이와 겹치지 않으면서 작
 
 ![native v2 right](docs/screenshots/native-v2-right.png)
 
-### v2 구조 (Windhawk 없음)
+R-5600G (ASRock B550M Phantom Gaming 4 + Ryzen 5 5600G, iGPU 전용) 설치·검증 화면 — NVIDIA GPU가 없어
+GPU 행을 자동 숨기고 CPU 행만 표시:
 
-- `TaskbarSysMonV2Agent.exe` (사용자 세션 감시자): `Shell_TrayWnd`를 소유한 `explorer.exe`를 찾아
+![native v2 5600g](docs/screenshots/native-v2-5600g.png)
+
+트레이 아이콘(right-click: 설정 / About / 위젯 다시 시작 / 종료, 왼쪽 더블클릭: 설정) — 설정 창과 About 창:
+
+![native v2 settings](docs/screenshots/native-v2-settings.png)
+
+![native v2 about](docs/screenshots/native-v2-about.png)
+
+### v2 구조
+
+- `TaskbarSysMonV2Agent.exe` (사용자 세션 감시자 + 트레이 UI): `Shell_TrayWnd`를 소유한 `explorer.exe`를 찾아
   `TaskbarSysMonV2Bootstrap.dll`을 주입(`CreateRemoteThread` + `LoadLibraryW`). explorer 재시작 시 자동 재주입.
+  트레이 아이콘에서 설정 창·About 창·위젯 다시 시작·종료 제공.
 - `TaskbarSysMonV2Bootstrap.dll` (explorer 내 로더): 같은 폴더의 `TaskbarSysMonV2Widget.dll`을 로드하고
   업데이트(`.new` + reload) 시 explorer 재시작 없이 위젯만 재시작.
 - `TaskbarSysMonV2Widget.dll` (explorer 내 위젯): v1 Windhawk 모드의 렌더러·센서·앵커 로직을 그대로 포팅.
   `CreateWindowInBand(ZBID_IMMERSIVE_NOTIFICATION)`로 작업표시줄 밴드에 레이어드 창 생성.
+  작업표시줄 우클릭 메뉴 등으로 UIA 탐색이 일시적으로 실패해도 마지막 정상 좌표를 캐시해
+  MS 날씨·위젯 영역을 침범하지 않음.
 - 상세·빌드·전환 방법: [`native/README.md`](native/README.md)
 
 v1으로 되돌리기 / v2로 다시 전환 (관리자 PowerShell):
@@ -76,23 +90,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1   # 
 - **공간 절약 + 작업표시줄 일체형 스타일** — 배경·테두리 없이 작업표시줄 표면에 직접 표시(다크/라이트 테마 자동),
   실제 글자 폭 기준 열 폭(온도 38·사용률 30·클럭 52·전력 40·팬 36/58), 2줄 5열 논리 273×44px
 - **오른쪽 배치 실제 아이콘 경계 감지** — UIA로 마지막 앱 아이콘을 측정하고, 공간이 없으면 왼쪽 슬롯으로 폴백(겹침 방지)
+- **날씨·위젯 영역 보호** — UIA 탐색이 우클릭 메뉴 등으로 일시적으로 실패해도 마지막 정상 좌표를 캐시하고,
+  탐색 전에도 날씨 영역을 비워 두어 캡슐이 왼쪽 끝으로 튀어 MS 날씨 위젯을 침범하지 않음 (v2)
+- **트레이 아이콘 + 설정 창 + About 창** — 설정(배치·줄 수·항목 on/off·우선순위·최소 고정 열·회전 간격·GPU 인덱스·자동 실행),
+  About(버전·구성 요소·라이선스·GitHub), 위젯 다시 시작, 종료 (v2)
 - **다이내믹 색상** — 온도(TjMax·GPU 한계 대비), 사용률, 전력(한계 대비) 민트→앰버→오렌지→레드. 클럭·팬 중립
 - **다중 GPU** — DXGI + NVML 목록, `gpuIndex` 설정으로 표시할 GPU 1개 선택 (선택 GPU만 폴링, 2개 이상이면 `GPU1`/`GPU2`)
 - **클릭 통과** — 작업표시줄 클릭을 방해하지 않음
 - **센서**
   - **CPU 온도·패키지 전력·팬 RPM** — `TaskbarSysMonSvc`(관리자 서비스) + **PawnIO**:
-    `AMDFamily17`(SMN 온도, RAPL 전력), `LpcIO`(Nuvoton NCT6797D 팬 tach) → 공유 메모리로 위젯에 전달.
-    **Core Temp 없이도 동작** (Core Temp는 보조 폴백으로만 사용)
+    `AMDFamily17`(SMN 온도, RAPL 전력), `LpcIO`(Nuvoton NCT679x 팬 tach, 슬롯 0/1 자동 탐색) → 공유 메모리로 위젯에 전달.
+    **Core Temp 없이도 동작** (Core Temp는 보조 폴백으로만 사용).
+    검증: 5800X3D(MSI X570, 슬롯 1 NCT6797D, TjMax 90°C) / 5600G(ASRock B550M, 슬롯 0 NCT6796DR, TjMax 95°C)
   - CPU 사용률(`GetSystemTimes`), CPU 클럭(Core Temp 있으면 실측 주파수, 없으면 PDH)
-  - GPU(NVIDIA NVML) 온도·사용률·클럭·전력·팬%
+  - GPU(NVIDIA NVML) 온도·사용률·클럭·전력·팬%. NVIDIA 등 지표가 없는 GPU(AMD/Intel iGPU)뿐이면 GPU 행 자동 숨김
 - **저부하** — 1초 주기, 값 변경 시에만 다시 그림, 외부 프로세스 호출 없음
 
 ## 제한 / 다음 단계
 
 - 아직 작업표시줄 **XAML 레이아웃 항목**이 아니라 같은 DWM 밴드의 창 — 아이콘이 극단적으로 많아지면 캡슐이 작아짐(겹치지는 않음)
 - CPU 온도·전력·팬은 AMD Ryzen + Nuvoton NCT679x Super I/O 기준 구현 (Intel CPU·노트북 EC는 미지원 → Core Temp/`—` 폴백)
-- AMD/Intel GPU 센서 `—` (ADL/IGCL 백엔드 미구현)
-- 캡슐 우클릭 메뉴 없음(클릭 통과). 설정은 각 버전의 설정 경로(스크립트/레지스트리)에서 변경
+- AMD/Intel GPU 센서 `—` (ADL/IGCL 백엔드 미구현). NVIDIA GPU가 없는 시스템(iGPU 전용)에서는 GPU 행을 자동 숨김
+- 캡슐 자체 우클릭 메뉴 없음(클릭 통과). 설정·About·종료는 v2 트레이 아이콘에서, v1은 Windhawk 모드 설정/레지스트리에서 변경
 - Windhawk / Windows 업데이트에 따라 `CreateWindowInBand` 동작이 바뀔 수 있음
 - v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하므로 일부 보안 정책 환경에서는 차단될 수 있음 (외부 통신 없음)
 
@@ -100,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\install-v2.ps1   # 
 
 초기 단독 실행 Win32 앱(오버레이 창)은 `src/`에 보관되어 있습니다.
 Start 버튼 클릭 시 z-order 문제와 작업표시줄 아이콘과의 겹침 한계 때문에 v1(Windhawk 모드)로 전환했고,
-이후 Windhawk 의존성을 없앤 v2(네이티브)를 추가했습니다.
+이후 자체 주입 방식의 v2(네이티브)를 추가했습니다.
 (레거시 앱은 현재 실행하지 않음)
 
 ## 디자인 문서

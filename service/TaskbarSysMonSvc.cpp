@@ -6,6 +6,7 @@
 
 #include <windows.h>
 #include <sddl.h>
+#include <intrin.h>
 #include <cstdarg>
 #include <cmath>
 #include <cstdint>
@@ -169,8 +170,11 @@ int g_sioDataPort = 0;
 uint8_t g_sioChipId = 0;
 uint8_t g_sioChipRev = 0;
 uint16_t g_sioBase = 0;
+int g_sioSlot = -1;
+int g_sioCfgPort = 0;
 int g_cpuFanIndex = 1;
 int g_lastFanIndex = -1;
+float g_tempLimit = 90.0f;
 
 struct Consts {
     static const uint32_t kMsrPwrUnit = 0xC0010299;
@@ -207,13 +211,27 @@ bool InitAmd() {
     return SUCCEEDED(hr);
 }
 
-bool SioConfigIn() {
-    ULONG64 in[2] = {0x4E, 0x87};
-    HRESULT hr1 = g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
-    HRESULT hr2 = g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
-    return SUCCEEDED(hr1) && SUCCEEDED(hr2);
+// TjMax (used only for the color threshold) from CPUID family/model.
+// Zen 3 Vermeer (model 0x21, e.g. 5800X3D) = 90 C; Zen 3 Cezanne APUs
+// (model 0x50, e.g. 5600G) = 95 C; other recent Ryzen = 95 C.
+float DetectCpuTempLimit() {
+    int regs[4] = {};
+    __cpuid(regs, 1);
+    int baseFamily = (regs[0] >> 8) & 0xF;
+    if (baseFamily == 0xF) baseFamily += (regs[0] >> 20) & 0xFF;
+    int baseModel = (regs[0] >> 4) & 0xF;
+    int extModel = (regs[0] >> 16) & 0xF;
+    int model = baseModel;
+    if (baseFamily == 0x6 || baseFamily == 0xF || baseFamily == 0x17 || baseFamily == 0x19 || baseFamily == 0x1A)
+        model |= (extModel << 4);
+    float limit = 95.0f;
+    if (baseFamily == 0x19 && model == 0x21) limit = 90.0f;
+    Log("CPU family=0x%X model=0x%X -> temp limit %.0fC", baseFamily, model, limit);
+    return limit;
 }
 
+// Probe Super I/O config slots 0 (0x2E/0x2F) and 1 (0x4E/0x4F) for a
+// supported Nuvoton NCT679x hardware monitor (chip IDs 0xD3/0xD4/0xD5/0xD8).
 bool InitSuperIo() {
     std::vector<unsigned char> blob;
     if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\LpcIO.bin", blob)) {
@@ -227,42 +245,64 @@ bool InitSuperIo() {
         ScopedLock lock(g_lpcMutex);
         ULONG64 in[2];
         ULONG64 out[2];
-        in[0] = 1; // slot 1 = 0x4E/0x4F on this board
-        g_lpc.Exec("ioctl_select_slot", in, 1, nullptr, 0);
-        if (!SioConfigIn()) {
-            Log("LpcIO: enter config failed");
-            return false;
-        }
-        in[0] = 0x20;
-        if (FAILED(g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1))) { Log("LpcIO: chip id read failed"); return false; }
-        g_sioChipId = (uint8_t)out[0];
-        in[0] = 0x21;
-        g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1);
-        g_sioChipRev = (uint8_t)out[0];
-        Log("Nuvoton chip id=0x%02X rev=0x%02X", g_sioChipId, g_sioChipRev);
-        bool supported = (g_sioChipId == 0xD4) || (g_sioChipId == 0xD3) || (g_sioChipId == 0xD8) || (g_sioChipId == 0xD5);
-        if (!supported) {
-            Log("Nuvoton chip id 0x%02X not supported for fan reading", g_sioChipId);
-            in[0] = 0x4E; in[1] = 0xAA;
+        for (int slot = 0; slot < 2 && !g_sioReady; ++slot) {
+            const ULONG64 cfgPort = (slot == 0) ? 0x2E : 0x4E;
+            in[0] = (ULONG64)slot;
+            g_lpc.Exec("ioctl_select_slot", in, 1, nullptr, 0);
+            in[0] = cfgPort; in[1] = 0x87;
+            HRESULT h1 = g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+            HRESULT h2 = g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+            if (FAILED(h1) || FAILED(h2)) {
+                Log("LpcIO slot %d: enter config failed", slot);
+                continue;
+            }
+            in[0] = 0x20;
+            if (FAILED(g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1))) {
+                Log("LpcIO slot %d: chip id read failed", slot);
+                in[0] = cfgPort; in[1] = 0xAA;
+                g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+                continue;
+            }
+            uint8_t id = (uint8_t)out[0];
+            in[0] = 0x21;
+            g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1);
+            uint8_t rev = (uint8_t)out[0];
+            Log("LpcIO slot %d (port 0x%02llX): chip id=0x%02X rev=0x%02X", slot, (unsigned long long)cfgPort, id, rev);
+            bool supported = (id == 0xD4) || (id == 0xD3) || (id == 0xD8) || (id == 0xD5);
+            if (!supported) {
+                in[0] = cfgPort; in[1] = 0xAA;
+                g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+                continue;
+            }
+            // Select hardware monitor logical device 0x0B
+            in[0] = 0x07; in[1] = 0x0B;
+            g_lpc.Exec("ioctl_superio_outb", in, 2, nullptr, 0);
+            in[0] = 0x60;
+            if (FAILED(g_lpc.Exec("ioctl_superio_inw", in, 1, out, 1))) {
+                Log("LpcIO slot %d: base read failed", slot);
+                in[0] = cfgPort; in[1] = 0xAA;
+                g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+                continue;
+            }
+            uint16_t base = (uint16_t)(out[0] & 0xFFFF);
+            HRESULT hrb = g_lpc.Exec("ioctl_find_bars", nullptr, 0, nullptr, 0);
+            in[0] = cfgPort; in[1] = 0xAA;
             g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
-            return false;
+            Log("LpcIO slot %d: HM base=0x%04X find_bars hr=0x%08lX", slot, base, (unsigned long)hrb);
+            if (base >= 0x100 && SUCCEEDED(hrb)) {
+                g_sioChipId = id;
+                g_sioChipRev = rev;
+                g_sioBase = base;
+                g_sioSlot = slot;
+                g_sioCfgPort = (int)cfgPort;
+                g_sioIndexPort = base + 5;
+                g_sioDataPort = base + 6;
+                g_sioReady = true;
+                Log("Super I/O fan reader ready (slot=%d chip=0x%02X rev=0x%02X index=0x%04X data=0x%04X)",
+                    slot, id, rev, g_sioIndexPort, g_sioDataPort);
+            }
         }
-        // Select hardware monitor logical device 0x0B
-        in[0] = 0x07; in[1] = 0x0B;
-        g_lpc.Exec("ioctl_superio_outb", in, 2, nullptr, 0);
-        in[0] = 0x60;
-        if (FAILED(g_lpc.Exec("ioctl_superio_inw", in, 1, out, 1))) { Log("LpcIO: base read failed"); return false; }
-        g_sioBase = (uint16_t)(out[0] & 0xFFFF);
-        Log("Nuvoton HM base=0x%04X", g_sioBase);
-        HRESULT hrb = g_lpc.Exec("ioctl_find_bars", nullptr, 0, nullptr, 0);
-        Log("LpcIO find_bars hr=0x%08lX", (unsigned long)hrb);
-        in[0] = 0x4E; in[1] = 0xAA;
-        g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
-        if (g_sioBase < 0x100 || FAILED(hrb)) return false;
-        g_sioIndexPort = g_sioBase + 5;
-        g_sioDataPort = g_sioBase + 6;
-        g_sioReady = true;
-        Log("Super I/O fan reader ready (index=0x%04X data=0x%04X)", g_sioIndexPort, g_sioDataPort);
+        if (!g_sioReady) Log("LpcIO: no supported Nuvoton NCT679x chip found on slots 0/1");
     }
     return g_sioReady;
 }
@@ -355,7 +395,7 @@ bool InitPawnIo() {
 
 void PollOnce() {
     uint32_t flags = 0;
-    float temp = 0, tempLimit = 90.0f, power = 0, fan = 0;
+    float temp = 0, tempLimit = g_tempLimit, power = 0, fan = 0;
     int fanIdx = -1;
 
     if (g_amd.h) {
@@ -490,6 +530,7 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
         return;
     }
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_tempLimit = DetectCpuTempLimit();
     g_status.dwCurrentState = SERVICE_RUNNING;
     SetServiceStatus(g_statusHandle, &g_status);
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TaskbarSysMonV2 VERSION 0.1.0 LANGUAGES CXX)
+project(TaskbarSysMonV2 VERSION 0.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,8 +19,10 @@ target_compile_options(TaskbarSysMonV2Widget PRIVATE ${COMMON_OPTS})
 target_link_libraries(TaskbarSysMonV2Widget PRIVATE
     gdiplus pdh ole32 oleaut32 uiautomationcore dxgi user32 gdi32 shell32 advapi32)
 
-# Per-user supervisor: injects the bootstrap into the shell explorer process.
-add_executable(TaskbarSysMonV2Agent WIN32 agent/TaskbarSysMonV2Agent.cpp)
+# Per-user supervisor + tray icon / Settings / About UI.
+add_executable(TaskbarSysMonV2Agent WIN32 agent/TaskbarSysMonV2Agent.cpp agent/agent.rc)
 target_compile_definitions(TaskbarSysMonV2Agent PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonV2Agent PRIVATE ${COMMON_OPTS})
-target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 advapi32)
+target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 gdi32 advapi32)
+target_link_options(TaskbarSysMonV2Agent PRIVATE
+    "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")
