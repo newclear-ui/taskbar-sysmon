@@ -95,6 +95,7 @@ struct Settings {
     std::wstring itemOrder = L"temp,load,clock,power,fan";
     int minVisible = 2;
     int rotateSeconds = 2;
+    bool shiftTaskbarLeft = true; // right placement: left-align taskbar (Start/apps) to free the right slot
 };
 
 struct Config {
@@ -109,6 +110,7 @@ struct Config {
     std::wstring itemOrder;
     int minVisible = 2;
     int rotateSeconds = 2;
+    bool shiftTaskbarLeft = true;
 };
 
 std::mutex g_settingsMutex;
@@ -163,6 +165,7 @@ void LoadSettings() {
     s.minVisible = (mv <= 0) ? 2 : std::clamp(mv, 1, 5);
     int rs = readInt(L"rotateSeconds", 2);
     s.rotateSeconds = (rs <= 0) ? 2 : std::clamp(rs, 1, 10);
+    s.shiftTaskbarLeft = readInt(L"shiftTaskbarLeft", 1) != 0;
     if (haveKey) RegCloseKey(key);
     std::lock_guard<std::mutex> lock(g_settingsMutex);
     g_settings = s;
@@ -1303,17 +1306,36 @@ struct TaskbarUiaProbe {
                             if (SUCCEEDED(el->get_CurrentBoundingRectangle(&rc)) &&
                                 rc.right > rc.left + 2 && rc.bottom > rc.top + 2) {
                                 BSTR aid = nullptr;
+                                bool isWidgetsBtn = false;
                                 if (SUCCEEDED(el->get_CurrentAutomationId(&aid)) && aid) {
-                                    if (wcscmp(aid, L"WidgetsButton") == 0 &&
-                                        rc.right > rc.left + 4 && rc.bottom > rc.top + 4 &&
-                                        rc.right > tb.left && rc.left < tb.right) {
-                                        wFound = true;
-                                        wRect = rc;
+                                    if (wcscmp(aid, L"WidgetsButton") == 0) {
+                                        isWidgetsBtn = true;
+                                        if (rc.right > rc.left + 4 && rc.bottom > rc.top + 4 &&
+                                            rc.right > tb.left && rc.left < tb.right) {
+                                            wFound = true;
+                                            wRect = rc;
+                                        }
                                     }
                                     SysFreeString(aid);
                                 }
+                                // Only real taskbar app buttons count for the app icon edge.
+                                // (In left-aligned taskbar mode the Widgets/weather button sits
+                                // on the right side and must not be mistaken for an app icon.)
+                                bool isAppButton = false;
+                                bool haveClass = false;
+                                BSTR cls = nullptr;
+                                if (SUCCEEDED(el->get_CurrentClassName(&cls)) && cls) {
+                                    haveClass = true;
+                                    isAppButton = (wcscmp(cls, L"Taskbar.TaskListButtonAutomationPeer") == 0);
+                                    SysFreeString(cls);
+                                }
                                 CONTROLTYPEID ct = 0;
-                                if (SUCCEEDED(el->get_CurrentControlType(&ct)) && ct == 50000 /*Button*/) {
+                                if (!haveClass && !isWidgetsBtn &&
+                                    SUCCEEDED(el->get_CurrentControlType(&ct)) && ct == 50000 /*Button*/) {
+                                    // Fallback for builds without the TaskListButtonAutomationPeer class.
+                                    isAppButton = true;
+                                }
+                                if (isAppButton && !isWidgetsBtn) {
                                     bool inside = rc.top >= tb.top - 2 && rc.bottom <= tb.bottom + 2;
                                     bool inAppRegion = rc.right <= trayLeft - 2 &&
                                                        rc.left >= (hasStart ? startLeft - 2 : tb.left);
@@ -1352,6 +1374,14 @@ struct TaskbarUiaProbe {
         widgetsRect = wRect;
         appRightFound = aFound;
         appRight = aRight;
+    }
+
+    void Invalidate() {
+        lastTaskbar = nullptr;
+        lastTick = 0;
+        cacheTaskbar = nullptr;
+        cacheWidgetsValid = false;
+        cacheAppRightValid = false;
     }
 
     bool Unavailable() const { return uiaFailed && uia == nullptr; }
@@ -1591,6 +1621,75 @@ void HideIfVisible(HWND hwnd) {
     if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
 }
 
+// ============================================================================
+// Taskbar alignment override for right placement
+// Windows 11 centers Start/Search/app icons; when the taskbar is full there is
+// no free gap before the tray. Switching the taskbar to left alignment
+// (TaskbarAl=0) moves Start + the running app list to the left and leaves room
+// on the right. The original TaskbarAl value is remembered in our settings key
+// and restored when right placement (or the option) is turned off.
+// ============================================================================
+const wchar_t* kTaskbarAdvancedKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+
+bool RegReadDword(HKEY root, const wchar_t* sub, const wchar_t* name, DWORD* out) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, sub, 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+    DWORD type = 0, data = 0, cb = sizeof(data);
+    LONG rc = RegQueryValueExW(k, name, nullptr, &type, reinterpret_cast<LPBYTE>(&data), &cb);
+    RegCloseKey(k);
+    if (rc == ERROR_SUCCESS && type == REG_DWORD) {
+        if (out) *out = data;
+        return true;
+    }
+    return false;
+}
+
+bool RegWriteDword(HKEY root, const wchar_t* sub, const wchar_t* name, DWORD value) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(root, sub, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+    LONG rc = RegSetValueExW(k, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(k);
+    return rc == ERROR_SUCCESS;
+}
+
+void RegRemoveValue(HKEY root, const wchar_t* sub, const wchar_t* name) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, sub, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    RegDeleteValueW(k, name);
+    RegCloseKey(k);
+}
+
+// Returns true when TaskbarAl was changed (so the caller can wait for the
+// taskbar to re-layout and refresh the UIA probe).
+bool ApplyTaskbarShiftSetting(bool wantLeftAligned) {
+    const wchar_t* ourKey = L"Software\\TaskbarSysMon";
+    if (wantLeftAligned) {
+        DWORD orig = 1;
+        if (!RegReadDword(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal", &orig)) {
+            DWORD cur = 1;
+            if (!RegReadDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", &cur)) cur = 1;
+            RegWriteDword(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal", cur);
+            orig = cur;
+        }
+        DWORD cur = 1;
+        if (!RegReadDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", &cur) || cur != 0) {
+            if (RegWriteDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", 0)) {
+                V2Log(L"taskbar set to left alignment for right placement (original TaskbarAl=%lu)", orig);
+                return true;
+            }
+        }
+        return false;
+    }
+    DWORD orig = 1;
+    if (RegReadDword(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal", &orig)) {
+        RegWriteDword(HKEY_CURRENT_USER, kTaskbarAdvancedKey, L"TaskbarAl", orig);
+        RegRemoveValue(HKEY_CURRENT_USER, ourKey, L"TaskbarAlOriginal");
+        V2Log(L"taskbar alignment restored (TaskbarAl=%lu)", orig);
+        return true;
+    }
+    return false;
+}
+
 void TickWidget(HWND hwnd) {
     if (!g_renderer || !g_sensors) return;
     HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
@@ -1614,6 +1713,12 @@ void TickWidget(HWND hwnd) {
     cfg.itemOrder = s.itemOrder;
     cfg.minVisible = s.minVisible;
     cfg.rotateSeconds = s.rotateSeconds;
+    cfg.shiftTaskbarLeft = s.shiftTaskbarLeft;
+
+    if (ApplyTaskbarShiftSetting(cfg.shiftTaskbarLeft && cfg.placement == 1)) {
+        Sleep(450); // let explorer re-layout the taskbar before measuring anchors
+        g_uiaProbe.Invalidate();
+    }
 
     int gpuCount = static_cast<int>(g_sensors->Gpus().size());
     int wantGpu = gpuCount > 0 ? std::clamp(cfg.gpuIndex, 0, gpuCount - 1) : 0;
@@ -1758,6 +1863,13 @@ void TickWidget(HWND hwnd) {
         else if (anchor.hasApps) ll = std::max(ll, static_cast<int>(anchor.apps.right) + gapPx);
         int rl = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
                                 : static_cast<int>(anchor.taskbar.right) - edgePx;
+        // Left-aligned taskbar: the weather/widgets button sits on the right
+        // side (between the app group and the tray); keep the capsule clear of
+        // it as well.
+        if (anchor.hasWidgets) {
+            LONG wl = anchor.widgets.left;
+            if (wl >= ll && wl < rl) rl = static_cast<int>(wl) - gapPx;
+        }
         if (outLeft) *outLeft = ll;
         if (outRight) *outRight = rl;
         return rl - ll;
@@ -2043,6 +2155,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI TaskbarSysMonWidgetThread(LPVOID) 
     CloseHandle(g_hThread);
     g_hThread = nullptr;
     g_threadId = 0;
+    // Restore the taskbar alignment if we changed it for right placement.
+    ApplyTaskbarShiftSetting(false);
     if (g_hQueueReady) { CloseHandle(g_hQueueReady); g_hQueueReady = nullptr; }
     if (g_hExitEvent) { CloseHandle(g_hExitEvent); g_hExitEvent = nullptr; }
     if (g_gdiplusToken) { GdiplusShutdown(g_gdiplusToken); g_gdiplusToken = 0; }

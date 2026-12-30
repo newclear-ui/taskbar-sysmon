@@ -95,12 +95,12 @@ if ($FromV1 -or -not (Test-Path $v2Key)) {
         placement = 'left'; lines = 2
         showTemp = 1; showLoad = 1; showClock = 1; showPower = 1; showFan = 1
         gpuIndex = 0; itemOrder = 'temp,load,clock,power,fan'
-        minVisible = 2; rotateSeconds = 2
+        minVisible = 2; rotateSeconds = 2; shiftTaskbarLeft = 1
     }
     if (Test-Path $v1Settings) {
         $v1 = Get-ItemProperty $v1Settings
         foreach ($name in @('placement', 'lines', 'showTemp', 'showLoad', 'showClock', 'showPower',
-                            'showFan', 'gpuIndex', 'itemOrder', 'minVisible', 'rotateSeconds')) {
+                            'showFan', 'gpuIndex', 'itemOrder', 'minVisible', 'rotateSeconds', 'shiftTaskbarLeft')) {
             $p = $v1.PSObject.Properties[$name]
             if ($null -ne $p -and $null -ne $p.Value) { $s[$name] = $p.Value }
         }
@@ -110,7 +110,7 @@ if ($FromV1 -or -not (Test-Path $v2Key)) {
         Set-ItemProperty -Path $v2Key -Name $name -Value ([string]$s[$name]) -Type String
     }
     foreach ($name in @('lines', 'showTemp', 'showLoad', 'showClock', 'showPower', 'showFan',
-                        'gpuIndex', 'minVisible', 'rotateSeconds')) {
+                        'gpuIndex', 'minVisible', 'rotateSeconds', 'shiftTaskbarLeft')) {
         Set-ItemProperty -Path $v2Key -Name $name -Value ([int]$s[$name]) -Type DWord
     }
     Write-Host "Seeded settings in HKCU\Software\TaskbarSysMon."

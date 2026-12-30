@@ -66,6 +66,7 @@ const int IDC_SET_APPLY = 2015;
 const int IDC_SET_OK = 2016;
 const int IDC_SET_CANCEL = 2017;
 const int IDC_SET_STATUS = 2018;
+const int IDC_SET_SHIFTLEFT = 2022;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
 
@@ -296,6 +297,7 @@ struct UiConfig {
     std::wstring itemOrder = L"temp,load,clock,power,fan";
     int minVisible = 2;
     int rotateSeconds = 2;
+    bool shiftTaskbarLeft = true;
 };
 
 DWORD RegGetInt(HKEY key, const wchar_t* name, DWORD def) {
@@ -354,6 +356,7 @@ void LoadUiConfig(UiConfig& c) {
         c.minVisible = (mv < 1 || mv > 5) ? 2 : static_cast<int>(mv);
         DWORD rs = RegGetInt(key, L"rotateSeconds", 2);
         c.rotateSeconds = (rs < 1 || rs > 10) ? 2 : static_cast<int>(rs);
+        c.shiftTaskbarLeft = RegGetInt(key, L"shiftTaskbarLeft", 1) != 0;
         RegCloseKey(key);
     }
     if (c.placement != L"left" && c.placement != L"right") c.placement = L"left";
@@ -378,6 +381,7 @@ bool SaveUiConfig(const UiConfig& c) {
     ok &= RegSetStr(key, L"itemOrder", c.itemOrder.empty() ? L"temp,load,clock,power,fan" : c.itemOrder);
     ok &= RegSetInt(key, L"minVisible", static_cast<DWORD>(c.minVisible));
     ok &= RegSetInt(key, L"rotateSeconds", static_cast<DWORD>(c.rotateSeconds));
+    ok &= RegSetInt(key, L"shiftTaskbarLeft", c.shiftTaskbarLeft ? 1u : 0u);
     RegCloseKey(key);
     return ok;
 }
@@ -573,6 +577,7 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     c.rotateSeconds = (rs < 0) ? 2 : (rs + 1);
     int gi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_GPU, CB_GETCURSEL, 0, 0));
     c.gpuIndex = (gi < 0) ? 0 : gi;
+    c.shiftTaskbarLeft = IsDlgButtonChecked(dlg, IDC_SET_SHIFTLEFT) == BST_CHECKED;
     return true;
 }
 
@@ -583,9 +588,9 @@ void SettingsApply(HWND dlg, bool closeAfter) {
     bool autorun = IsDlgButtonChecked(dlg, IDC_SET_AUTORUN) == BST_CHECKED;
     ok = SetAutorunPref(autorun) && ok;
     SetDlgItemTextW(dlg, IDC_SET_STATUS, ok ? L"설정이 저장되었습니다." : L"설정 저장에 실패했습니다.");
-    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d gpu=%d autorun=%d",
+    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d gpu=%d autorun=%d shiftLeft=%d",
                 c.placement.c_str(), c.lines, c.itemOrder.c_str(), c.minVisible, c.rotateSeconds, c.gpuIndex,
-                autorun ? 1 : 0);
+                autorun ? 1 : 0, c.shiftTaskbarLeft ? 1 : 0);
     if (ok && closeAfter) DestroyWindow(dlg);
 }
 
@@ -668,13 +673,15 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             MakeCtrl(hwnd, 0, L"STATIC", L"0 = 첫 번째 GPU (다중 GPU일 때 선택)", SS_LEFT, 176, 368, 260, 18, 0, f);
 
-            // Autostart + status + buttons
+            // Autostart + right-placement taskbar shift + status + buttons
             MakeCtrl(hwnd, 0, L"BUTTON", L"Windows 시작 시 자동 실행", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20,
                      IDC_SET_AUTORUN, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)",
+                     BS_AUTOCHECKBOX | WS_TABSTOP, 16, 446, 430, 20, IDC_SET_SHIFTLEFT, f);
             MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 422, 208, 18, IDC_SET_STATUS, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"확인", BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 448, 64, 28, IDC_SET_OK, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"적용", BS_PUSHBUTTON | WS_TABSTOP, 312, 448, 64, 28, IDC_SET_APPLY, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", L"취소", BS_PUSHBUTTON | WS_TABSTOP, 384, 448, 64, 28, IDC_SET_CANCEL, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"확인", BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 474, 64, 28, IDC_SET_OK, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"적용", BS_PUSHBUTTON | WS_TABSTOP, 312, 474, 64, 28, IDC_SET_APPLY, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", L"취소", BS_PUSHBUTTON | WS_TABSTOP, 384, 474, 64, 28, IDC_SET_CANCEL, f);
             (void)fb;
 
             UiConfig c;
@@ -691,6 +698,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             SendDlgItemMessageW(hwnd, IDC_SET_ROTATE, CB_SETCURSEL, c.rotateSeconds - 1, 0);
             SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, c.gpuIndex, 0);
             CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_SHIFTLEFT, c.shiftTaskbarLeft ? BST_CHECKED : BST_UNCHECKED);
             (void)lb;
             return 0;
         }
@@ -835,7 +843,7 @@ void OpenSettingsWindow() {
         return;
     }
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kSettingsWndClass, L"Taskbar SysMon 설정", 460, 488, g_hTrayWnd);
+    HWND h = CreateFixedWindow(kSettingsWndClass, L"Taskbar SysMon 설정", 460, 514, g_hTrayWnd);
     if (!h) {
         Log(L"settings window creation failed gle=%lu", GetLastError());
         return;

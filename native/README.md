@@ -81,6 +81,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - 우선순위: 목록 + ▲ 위로 / ▼ 아래로 (왼쪽→오른쪽 순서)
   - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
   - GPU 인덱스(0~15, 0 = 첫 번째 GPU)
+  - **오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)** — 기본 켜짐.
+    켜면 오른쪽 배치 중 Windows 작업표시줄을 왼쪽 정렬(`TaskbarAl=0`)로 전환해 시작·검색·실행 앱 목록을
+    왼쪽으로 옮기고, 날씨/위젯 버튼은 트레이 앞으로 이동시켜 그 앞에 캡슐이 들어갈 공간을 만듭니다.
+    왼쪽 배치로 바꾸거나 이 옵션을 끄면 원래 작업표시줄 정렬(`TaskbarAlOriginal`)로 복원합니다.
+    꺼 둔 상태에서 오른쪽 공간이 부족하면 겹침 방지를 위해 왼쪽 슬롯으로 폴백합니다.
   - Windows 시작 시 자동 실행 (`HKCU\...\Run` 값 `TaskbarSysMonV2Agent`)
 - **About 창**: 버전·구성 요소·라이선스·GitHub 링크(별도 창, "GitHub 열기" 버튼)
 - **종료**: 트레이 종료 시 위젯을 내리고 감시자를 종료합니다. 자동 실행을 꺼 두지 않으면 다음 로그온에 다시 시작합니다.
@@ -98,10 +103,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 .\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
 .\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
 .\native\set-settings.ps1 -GpuIndex 0
+.\native\set-settings.ps1 -Placement right -ShiftTaskbarLeft 1   # 오른쪽 배치 시 작업표시줄 왼쪽 정렬
 ```
 
 기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan`,
-`minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`.
+`minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`, `shiftTaskbarLeft=1`.
 
 ## 로그
 
@@ -144,7 +150,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   `—` 대시 행을 표시하지 않고 CPU 행만 작업표시줄 중앙에 정렬해 표시
 - 1줄 모드 정상(CPU만 컴팩트 표시), explorer.exe 강제 재시작 후 새 PID에 자동 재주입·복구 확인
 - 새 위젯(날씨 침범 방지) + 새 에이전트(트레이/설정/About)로 갱신 후 정상 동작 확인
-- 스크린샷: `../docs/screenshots/native-v2-5600g.png`
+- **오른쪽 배치 + 작업표시줄 왼쪽 정렬(`shiftTaskbarLeft=1`)** 검증: 시작·검색·실행 앱 목록이 왼쪽으로
+  이동하고, 캡슐이 앱 목록과 날씨 위젯 사이 오른쪽 공간에 겹침 없이 배치됨 (아래 스크린샷)
+- 스크린샷: `../docs/screenshots/native-v2-5600g.png`, `../docs/screenshots/native-v2-right-5600g.png`
+
+![5600g right aligned](../docs/screenshots/native-v2-right-5600g.png)
 
 ## 제한
 

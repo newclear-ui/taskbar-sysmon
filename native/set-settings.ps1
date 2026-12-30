@@ -13,7 +13,8 @@ param(
     [ValidateRange(0, 15)][int]$GpuIndex = -1,
     [string]$ItemOrder,
     [ValidateRange(1, 5)][int]$MinVisible = 0,
-    [ValidateRange(1, 10)][int]$RotateSeconds = 0
+    [ValidateRange(1, 10)][int]$RotateSeconds = 0,
+    [ValidateSet(0, 1)][int]$ShiftTaskbarLeft = -1
 )
 
 $key = 'HKCU:\Software\TaskbarSysMon'
@@ -37,8 +38,9 @@ if ($GpuIndex -ge 0) { Set-Int 'gpuIndex' $GpuIndex }
 if ($PSBoundParameters.ContainsKey('ItemOrder')) { Set-Str 'itemOrder' $ItemOrder }
 if ($MinVisible -gt 0) { Set-Int 'minVisible' $MinVisible }
 if ($RotateSeconds -gt 0) { Set-Int 'rotateSeconds' $RotateSeconds }
+if ($ShiftTaskbarLeft -ge 0) { Set-Int 'shiftTaskbarLeft' $ShiftTaskbarLeft }
 
 Get-ItemProperty -Path $key |
     Select-Object placement, lines, showTemp, showLoad, showClock, showPower, showFan,
-                  gpuIndex, itemOrder, minVisible, rotateSeconds |
+                  gpuIndex, itemOrder, minVisible, rotateSeconds, shiftTaskbarLeft |
     Format-List | Out-String

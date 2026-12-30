@@ -57,6 +57,16 @@ if (Get-ItemProperty -Path $runKey -Name 'TaskbarSysMonV2Agent' -ErrorAction Sil
     Write-Host 'Removed v2 agent autostart.'
 }
 
+# Restore the taskbar alignment if the v2 widget left it left-aligned for right placement.
+$tsmKey = 'HKCU:\Software\TaskbarSysMon'
+$origAl = Get-ItemProperty -Path $tsmKey -Name 'TaskbarAlOriginal' -ErrorAction SilentlyContinue
+if ($null -ne $origAl) {
+    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' `
+        -Name 'TaskbarAl' -Value ([int]$origAl.TaskbarAlOriginal) -Type DWord
+    Remove-ItemProperty -Path $tsmKey -Name 'TaskbarAlOriginal'
+    Write-Host 'Restored taskbar alignment.'
+}
+
 $v1Key = 'HKLM:\SOFTWARE\Windhawk\Engine\Mods\taskbar-sysmon'
 if (-not (Test-Path $v1Key)) {
     Write-Warning 'Windhawk mod registry key not found; v1 was not re-enabled.'
