@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TaskbarSysMonV2 VERSION 0.1.4 LANGUAGES CXX RC)
+project(TaskbarSysMonV2 VERSION 0.1.4.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

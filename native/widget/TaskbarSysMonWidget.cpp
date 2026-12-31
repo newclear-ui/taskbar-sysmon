@@ -1779,6 +1779,8 @@ struct TaskbarUiaProbe {
     RECT cacheWidgets{};
     bool cacheAppRightValid = false;
     LONG cacheAppRight = 0;
+    bool cacheTrayValid = false;
+    LONG cacheTrayLeft = 0;
 
     void Refresh(HWND hTb) {
         const DWORD now = GetTickCount();
@@ -1791,6 +1793,7 @@ struct TaskbarUiaProbe {
             cacheTaskbarRect = tbOuter;
             cacheWidgetsValid = false;
             cacheAppRightValid = false;
+            cacheTrayValid = false;
         }
 
         if (!uia && !uiaFailed) {
@@ -1858,8 +1861,27 @@ struct TaskbarUiaProbe {
                             el->Release();
                         }
                         if (uiaTrayFound) {
-                            trayLeft = uiaTrayLeft;
-                            finalTrayLeft = uiaTrayLeft;
+                            // The taskbar context menu / flyouts can temporarily make
+                            // the leftmost SystemTray.* element disappear from UIA,
+                            // which reports the tray edge too far right. Remember the
+                            // leftmost edge seen for this taskbar geometry: the real
+                            // tray only grows left as icons are added, and a stale
+                            // edge to the left merely leaves a slightly larger gap.
+                            if (!cacheTrayValid || uiaTrayLeft < cacheTrayLeft) {
+                                cacheTrayLeft = uiaTrayLeft;
+                                cacheTrayValid = true;
+                            }
+                            trayLeft = cacheTrayLeft;
+                            finalTrayLeft = cacheTrayLeft;
+                            finalTrayFound = true;
+                        } else if (cacheTrayValid) {
+                            // No SystemTray.* elements at all (context menu / flyout
+                            // transition). Keep the last known tray edge instead of
+                            // falling back to the tiny TrayNotifyWnd rect, which
+                            // covers only the clock corner and makes the capsule
+                            // jump over the tray and clock.
+                            trayLeft = cacheTrayLeft;
+                            finalTrayLeft = cacheTrayLeft;
                             finalTrayFound = true;
                         } else if (trayFallbackValid) {
                             finalTrayLeft = trayLeft;
@@ -1940,6 +1962,7 @@ struct TaskbarUiaProbe {
         cacheTaskbar = nullptr;
         cacheWidgetsValid = false;
         cacheAppRightValid = false;
+        cacheTrayValid = false;
     }
 
     bool Unavailable() const { return uiaFailed && uia == nullptr; }
