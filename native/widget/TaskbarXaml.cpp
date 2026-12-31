@@ -446,6 +446,22 @@ FrameworkElement FindByClassName(FrameworkElement el, const wchar_t* className, 
     return nullptr;
 }
 
+bool IsDescendantOf(FrameworkElement node, FrameworkElement ancestor) {
+    if (!node || !ancestor) return false;
+    DependencyObject cur = node;
+    const DependencyObject anc = ancestor;
+    auto* ancAbi = winrt::get_abi(anc);
+    for (int depth = 0; depth < 128 && cur; ++depth) {
+        if (winrt::get_abi(cur) == ancAbi) return true;
+        try {
+            cur = Media::VisualTreeHelper::GetParent(cur);
+        } catch (...) {
+            return false;
+        }
+    }
+    return false;
+}
+
 // Registry baseline (original app-list margin) so an unclean restart does not
 // accumulate margins.
 bool ReadRegDouble(HKEY root, const wchar_t* sub, const wchar_t* name, double* out) {
@@ -591,6 +607,7 @@ void ApplyOnTaskbarThread(void* paramPtr) {
             appList.Margin(target);
             ctx->changed = true;
         }
+        bool trayCompensated = false;
         if (trayFrame) {
             Thickness trayBase{};
             if (!LoadTrayBaseline(trayBase)) {
@@ -598,20 +615,30 @@ void ApplyOnTaskbarThread(void* paramPtr) {
                 SaveTrayBaseline(trayBase);
                 LogX(L"original tray margin L=%.2f T=%.2f R=%.2f B=%.2f", trayBase.Left, trayBase.Top, trayBase.Right, trayBase.Bottom);
             }
+            // Only builds where the system tray is an item of TaskbarFrameRepeater
+            // move the tray along with the app list margin. On older builds the tray
+            // is a sibling; applying the negative margin there pushes the tray
+            // (including the clock/date) off the right edge of the taskbar.
+            trayCompensated = IsDescendantOf(trayFrame, appList);
             Thickness trayTarget = trayBase;
-            trayTarget.Right = trayBase.Right - static_cast<float>(static_cast<double>(ctx->physPx) / scale);
+            if (trayCompensated) {
+                trayTarget.Right = trayBase.Right - static_cast<float>(static_cast<double>(ctx->physPx) / scale);
+            }
             Thickness tc = trayFrame.Margin();
             if (tc.Right != trayTarget.Right || tc.Left != trayTarget.Left || tc.Top != trayTarget.Top || tc.Bottom != trayTarget.Bottom) {
                 trayFrame.Margin(trayTarget);
                 ctx->changed = true;
+                if (!trayCompensated) {
+                    LogX(L"tray frame is not inside TaskbarFrameRepeater; tray margin restored to %.2f", trayTarget.Right);
+                }
             }
         } else {
             LogX(L"SystemTray.SystemTrayFrame not found");
         }
         g_appliedPhys.store(ctx->physPx);
         g_marginActive.store(true);
-        LogX(L"taskbar app-list right margin set to %.2f DIP (%d px, scale=%.2f)",
-             target.Right, ctx->physPx, scale);
+        LogX(L"taskbar app-list right margin set to %.2f DIP (%d px, scale=%.2f, trayComp=%d)",
+             target.Right, ctx->physPx, scale, trayCompensated ? 1 : 0);
         ctx->ok = true;
     } catch (const winrt::hresult_error& ex) {
         ctx->error = L"hresult_error 0x" + std::to_wstring(static_cast<unsigned long>(ex.code()));

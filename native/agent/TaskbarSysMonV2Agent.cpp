@@ -67,7 +67,6 @@ const int IDC_SET_APPLY = 2015;
 const int IDC_SET_OK = 2016;
 const int IDC_SET_CANCEL = 2017;
 const int IDC_SET_STATUS = 2018;
-const int IDC_SET_SHIFTLEFT = 2022;
 const int IDC_SET_LANGUAGE = 2023;
 const int IDC_SET_SHOWGPU = 2024;
 const int IDC_SET_MEM = 2025;
@@ -626,7 +625,9 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     int gi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_GPU, CB_GETCURSEL, 0, 0));
     c.gpuIndex = (gi < 0) ? 0 : gi;
     c.showGpu = IsDlgButtonChecked(dlg, IDC_SET_SHOWGPU) == BST_CHECKED;
-    c.shiftTaskbarLeft = IsDlgButtonChecked(dlg, IDC_SET_SHIFTLEFT) == BST_CHECKED;
+    // Right placement always reserves taskbar space by default; the option is
+    // hidden from the Settings UI (still controllable via registry/CLI).
+    c.shiftTaskbarLeft = true;
     int langi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_LANGUAGE, CB_GETCURSEL, 0, 0));
     c.language = (langi == 1) ? L"en" : L"ko";
     return true;
@@ -754,24 +755,20 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             MakeCtrl(hwnd, 0, L"STATIC", T(L"0 = 첫 번째 GPU", L"0 = first GPU"),
                      SS_LEFT, 270, 368, 170, 18, 0, f);
 
-            // Autostart + right-placement taskbar shift + status + buttons
+            // Autostart + status + buttons
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"Windows 시작 시 자동 실행", L"Run at Windows startup"),
                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20, IDC_SET_AUTORUN, f);
-            MakeCtrl(hwnd, 0, L"BUTTON",
-                     T(L"오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)",
-                       L"Right placement: move Start/apps left to make room"),
-                     BS_AUTOCHECKBOX | WS_TABSTOP, 16, 446, 430, 20, IDC_SET_SHIFTLEFT, f);
             MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 422, 208, 18, IDC_SET_STATUS, f);
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 16, 478, 64, 18, 0, f);
-            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 84, 473, 120, 200,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 16, 451, 64, 18, 0, f);
+            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 84, 446, 120, 200,
                                  IDC_SET_LANGUAGE, f);
             SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"한국어"));
             SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English"));
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"확인", L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 474, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"확인", L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 447, 64, 28,
                      IDC_SET_OK, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"적용", L"Apply"), BS_PUSHBUTTON | WS_TABSTOP, 312, 474, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"적용", L"Apply"), BS_PUSHBUTTON | WS_TABSTOP, 312, 447, 64, 28,
                      IDC_SET_APPLY, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 384, 474, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 384, 447, 64, 28,
                      IDC_SET_CANCEL, f);
 
             UiConfig c;
@@ -791,7 +788,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, c.gpuIndex, 0);
             EnableWindow(GetDlgItem(hwnd, IDC_SET_GPU), c.showGpu);
             CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(hwnd, IDC_SET_SHIFTLEFT, c.shiftTaskbarLeft ? BST_CHECKED : BST_UNCHECKED);
             SendDlgItemMessageW(hwnd, IDC_SET_LANGUAGE, CB_SETCURSEL, c.language == L"en" ? 1 : 0, 0);
             if (!g_pendingStatus.empty()) {
                 SetDlgItemTextW(hwnd, IDC_SET_STATUS, g_pendingStatus.c_str());
@@ -857,7 +853,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.4a  ·  v2 네이티브", L"v0.1.4a  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.4b  ·  v2 네이티브", L"v0.1.4b  ·  v2 native"), SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
@@ -977,7 +973,7 @@ void OpenSettingsWindow() {
     }
     LoadLanguage();
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 514,
+    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 488,
                                g_hTrayWnd);
     if (!h) {
         Log(L"settings window creation failed gle=%lu", GetLastError());
