@@ -29,6 +29,7 @@
 #include <tlhelp32.h>
 #include "TaskbarXaml.h"
 #include "GpuVendorBackends.h"
+#include "../common/log_util.h"
 
 #include <algorithm>
 #include <atomic>
@@ -59,17 +60,14 @@ const GUID kIID_IUIAutomation = {0x30cbe57d, 0xd9d0, 0x452a, {0xab, 0x13, 0x7a, 
 // v2 native logging (independent of Windhawk)
 // ============================================================================
 std::wstring V2LogFilePath() {
-    wchar_t dir[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return L"";
-    std::wstring base = std::wstring(dir) + L"\\TaskbarSysMon";
-    CreateDirectoryW(base.c_str(), nullptr);
-    return base + L"\\v2-widget.log";
+    std::wstring base = TsmResolveLogDir(reinterpret_cast<const void*>(&V2LogFilePath), L"v2-widget.log");
+    return base.empty() ? base : base + L"\\v2-widget.log";
 }
 
 void V2Log(const wchar_t* fmt, ...) {
     std::wstring path = V2LogFilePath();
     if (path.empty()) return;
+    TsmRotateLogIfNeeded(path);
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st{};
@@ -2011,6 +2009,26 @@ bool IsWindows10Taskbar() {
     return result;
 }
 
+void LogWidgetEnvironment() {
+    OsVersionInfoWx vi{};
+    vi.dwOSVersionInfoSize = sizeof(vi);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    using RtlGetVersionFn = LONG(WINAPI*)(OsVersionInfoWx*);
+    auto fn = ntdll ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+    if (fn) fn(&vi);
+    wchar_t cpu[128] = {};
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &k) ==
+        ERROR_SUCCESS) {
+        DWORD cb = sizeof(cpu), type = 0;
+        RegQueryValueExW(k, L"ProcessorNameString", nullptr, &type, reinterpret_cast<LPBYTE>(cpu), &cb);
+        RegCloseKey(k);
+        cpu[127] = 0;
+    }
+    V2Log(L"debug: os=%lu.%lu build=%lu cpu=%ls", vi.dwMajorVersion, vi.dwMinorVersion, vi.dwBuildNumber,
+          cpu[0] ? cpu : L"?");
+}
+
 struct FindClassCtx {
     const wchar_t* cls;
     HWND found;
@@ -2909,6 +2927,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI TaskbarSysMonWidgetThread(LPVOID) 
     ResetEvent(g_quitEvent);
 
     V2Log(L"widget thread starting (pid=%lu)", pid);
+    LogWidgetEnvironment();
     RestoreLegacyTaskbarAl();
     if (!IsWindows10Taskbar()) tsxaml::StartInit();
     LoadSettings();

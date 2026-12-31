@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <string>
+#include "../common/log_util.h"
 
 namespace {
 
@@ -25,17 +26,14 @@ const wchar_t* kWidgetDll = L"TaskbarSysMonV2Widget.dll";
 const wchar_t* kWidgetNewSuffix = L".new";
 
 std::wstring LogFilePath() {
-    wchar_t dir[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return L"";
-    std::wstring base = std::wstring(dir) + L"\\TaskbarSysMon";
-    CreateDirectoryW(base.c_str(), nullptr);
-    return base + L"\\v2-bootstrap.log";
+    std::wstring base = TsmResolveLogDir(reinterpret_cast<const void*>(&LogFilePath), L"v2-bootstrap.log");
+    return base.empty() ? base : base + L"\\v2-bootstrap.log";
 }
 
 void Log(const wchar_t* fmt, ...) {
     std::wstring path = LogFilePath();
     if (path.empty()) return;
+    TsmRotateLogIfNeeded(path);
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st{};
@@ -105,13 +103,13 @@ bool StartWidget(WidgetState& st, HANDLE quitEvent, const std::wstring& dllPath)
     ResetEvent(quitEvent);
     HMODULE mod = LoadLibraryW(dllPath.c_str());
     if (!mod) {
-        Log(L"LoadLibraryW failed gle=%lu path=%ls", GetLastError(), dllPath.c_str());
+        Log(L"LoadLibraryW failed gle=%lu", GetLastError());
         return false;
     }
     auto fn = reinterpret_cast<LPTHREAD_START_ROUTINE>(
         reinterpret_cast<void*>(GetProcAddress(mod, "TaskbarSysMonWidgetThread")));
     if (!fn) {
-        Log(L"TaskbarSysMonWidgetThread export missing in %ls", dllPath.c_str());
+        Log(L"TaskbarSysMonWidgetThread export missing");
         FreeLibrary(mod);
         return false;
     }
@@ -124,7 +122,7 @@ bool StartWidget(WidgetState& st, HANDLE quitEvent, const std::wstring& dllPath)
     st.mod = mod;
     st.thread = th;
     FileInfo(dllPath, &st.mtime, &st.size);
-    Log(L"widget started (%ls)", dllPath.c_str());
+    Log(L"widget started");
     return true;
 }
 

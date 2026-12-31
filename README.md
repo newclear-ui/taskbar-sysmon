@@ -13,8 +13,8 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 
 | 파일 | 설명 |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.4b.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
-| `TaskbarSysMon-Portable-0.1.4b.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
+| `TaskbarSysMon-Setup-0.1.4c.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
+| `TaskbarSysMon-Portable-0.1.4c.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
 
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
 - GPU 센서는 설치된 제조사 그래픽 드라이버의 API를 사용합니다.
@@ -46,6 +46,7 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
   - 지원 GPU가 없거나 값이 없으면 GPU 행을 자동으로 숨김
   - 팬 속도를 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을 표시에서 자동으로 숨김
 - **저부하** — 1초 주기 갱신, 값 변경 시에만 다시 그림
+- **로그 보기** — 설정 창에서 로그 폴더를 열고 최근 로그 파일 선택. 파일당 256KB 제한, 사용자 경로 미기록, 포터블은 실행 폴더의 `logs`에 저장
 
 ### 스크린샷
 
@@ -147,8 +148,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.4b.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.4b.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.4c.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.4c.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:

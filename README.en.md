@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.4b.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.4b.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.4c.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.4c.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -44,6 +44,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - The GPU row is hidden automatically when no supported GPU/metric is available
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
+- **View log** — opens the log folder from Settings and selects the latest log. 256 KB per file, no user paths recorded, portable keeps logs in `logs\` next to the app
 
 ## Screenshots
 

@@ -121,7 +121,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 ## 로그
 
-`%LOCALAPPDATA%\TaskbarSysMon\`:
+- 설치 버전: `%LOCALAPPDATA%\TaskbarSysMon\`
+- 포터블(실행 폴더에 `logs` 폴더를 만들 수 있는 경우): `<실행 폴더>\logs\`
+- 파일당 256KB를 넘으면 `.old` 1개로 회전하며, 로그에 사용자 경로·계정 정보는 기록하지 않음
 - `v2-agent.log` — 주입/재주입/감시자 이벤트
 - `v2-bootstrap.log` — 위젯 로드/재로드
 - `v2-widget.log` — 창 생성, 슬롯 배치(`CreateWindowInBand succeeded` 등)

@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 #include "resource.h"
+#include "../common/log_util.h"
 
 namespace {
 
@@ -70,6 +71,7 @@ const int IDC_SET_STATUS = 2018;
 const int IDC_SET_LANGUAGE = 2023;
 const int IDC_SET_SHOWGPU = 2024;
 const int IDC_SET_MEM = 2025;
+const int IDC_SET_LOGS = 2026;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
 
@@ -113,18 +115,19 @@ void LoadLanguage() {
     g_english = (lang == L"en" || lang == L"EN" || lang == L"English");
 }
 
+std::wstring LogFolderPath() {
+    return TsmResolveLogDir(reinterpret_cast<const void*>(&LogFolderPath), L"v2-agent.log");
+}
+
 std::wstring LogFilePath() {
-    wchar_t dir[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return L"";
-    std::wstring base = std::wstring(dir) + L"\\TaskbarSysMon";
-    CreateDirectoryW(base.c_str(), nullptr);
-    return base + L"\\v2-agent.log";
+    std::wstring base = LogFolderPath();
+    return base.empty() ? base : base + L"\\v2-agent.log";
 }
 
 void Log(const wchar_t* fmt, ...) {
     std::wstring path = LogFilePath();
     if (path.empty()) return;
+    TsmRotateLogIfNeeded(path);
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st{};
@@ -138,6 +141,29 @@ void Log(const wchar_t* fmt, ...) {
     va_end(ap);
     fputws(L"\n", f);
     fclose(f);
+}
+
+void OpenLogFolder() {
+    std::wstring folder = LogFolderPath();
+    if (folder.empty()) return;
+    std::wstring target = folder;
+    const wchar_t* names[] = {L"v2-widget.log", L"v2-agent.log", L"v2-bootstrap.log"};
+    for (const wchar_t* name : names) {
+        std::wstring p = folder + L"\\" + name;
+        DWORD attr = GetFileAttributesW(p.c_str());
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            target = p;
+            break;
+        }
+    }
+    Log(L"view log requested");
+    DWORD attr = GetFileAttributesW(target.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        std::wstring args = L"/select,\"" + target + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    } else {
+        ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
 }
 
 std::wstring ExeDir() {
@@ -248,7 +274,7 @@ bool EnsureInjected(DWORD pid) {
     if (EventExists(boot)) return true;
     std::wstring dll = ExeDir() + L"\\" + kBootstrapDll;
     if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        Log(L"bootstrap dll missing: %ls", dll.c_str());
+        Log(L"bootstrap dll missing");
         return false;
     }
     DWORD err = 0;
@@ -759,8 +785,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"Windows 시작 시 자동 실행", L"Run at Windows startup"),
                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20, IDC_SET_AUTORUN, f);
             MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 422, 208, 18, IDC_SET_STATUS, f);
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 16, 451, 64, 18, 0, f);
-            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 84, 446, 120, 200,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"로그 보기", L"View log"), BS_PUSHBUTTON | WS_TABSTOP, 16, 446, 96, 26,
+                     IDC_SET_LOGS, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 120, 451, 48, 18, 0, f);
+            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 170, 446, 66, 200,
                                  IDC_SET_LANGUAGE, f);
             SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"한국어"));
             SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English"));
@@ -805,6 +833,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 SettingsApply(hwnd, false);
             } else if (id == IDC_SET_CANCEL) {
                 DestroyWindow(hwnd);
+            } else if (id == IDC_SET_LOGS) {
+                OpenLogFolder();
             } else if (id == IDC_SET_UP) {
                 MoveOrderSelection(hwnd, -1);
             } else if (id == IDC_SET_DOWN) {
@@ -853,7 +883,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.4b  ·  v2 네이티브", L"v0.1.4b  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.4c  ·  v2 네이티브", L"v0.1.4c  ·  v2 native"), SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
@@ -1166,7 +1196,7 @@ int cmdRun() {
     g_trayExitRequested = false;
     InitUiDpiAndFonts();
     LoadLanguage();
-    Log(L"supervisor started (dir=%ls)", ExeDir().c_str());
+    Log(L"supervisor started");
 
     bool haveTray = CreateTrayWindow();
     g_supervisorThread = CreateThread(nullptr, 0, SupervisorThreadProc, nullptr, 0, nullptr);

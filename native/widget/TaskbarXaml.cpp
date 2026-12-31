@@ -14,6 +14,7 @@
 // calls are dispatched onto the taskbar's UI thread.
 
 #include "TaskbarXaml.h"
+#include "../common/log_util.h"
 
 #include <dbghelp.h>
 #include <urlmon.h>
@@ -56,12 +57,10 @@ std::atomic<int> g_appliedPhys{0};
 std::atomic<bool> g_marginActive{false};
 
 void LogX(const wchar_t* fmt, ...) {
-    wchar_t dir[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return;
-    std::wstring path = std::wstring(dir) + L"\\TaskbarSysMon";
-    CreateDirectoryW(path.c_str(), nullptr);
-    path += L"\\v2-widget.log";
+    std::wstring base = TsmResolveLogDir(reinterpret_cast<const void*>(&LogX), L"v2-widget.log");
+    if (base.empty()) return;
+    std::wstring path = base + L"\\v2-widget.log";
+    TsmRotateLogIfNeeded(path);
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"a, ccs=UTF-8") != 0 || !f) return;
     SYSTEMTIME st{};
