@@ -13,8 +13,8 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 
 | 파일 | 설명 |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.6a.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
-| `TaskbarSysMon-Portable-0.1.6a.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
+| `TaskbarSysMon-Setup-0.1.6b.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
+| `TaskbarSysMon-Portable-0.1.6b.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
 
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
 - GPU 센서는 설치된 제조사 그래픽 드라이버의 API를 사용합니다.
@@ -30,6 +30,10 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
   - 오른쪽 공간이 부족하면 시작·검색·실행 앱 목록만 필요한 만큼 왼쪽으로 이동해 공간을 확보 (트레이·날씨는 제자리)
 - **1줄 / 2줄**, **표시 항목 on/off** (온도·사용률·클럭·전력·팬·메모리), **항목 순서 설정**
 - **메모리 사용량** — CPU 행은 시스템 RAM 사용량, GPU 행은 GPU 메모리 사용량을 GB 단위로 표시
+- **팬 속도 % 표시 / 메모리 사용량 % 표시** — 설정의 `표시 옵션`에서 켜면 팬은 `%`, 메모리는 사용률 `%`로 표시
+  - `fanPercent` / `memPercent` (기본 0). CPU 팬 RPM 소스는 3000 RPM을 100%로 환산한 참고값이며, GPU 팬은 드라이버가 제공하는 %를 그대로 사용
+  - 팬·메모리 값 앞에는 각각 팬(사각 팬) 아이콘과 작은 RAM 모듈 아이콘을 표시해 `%` 항목이 여러 개여도 구분됩니다
+  - `팬·메모리 아이콘 표시`(`metricIcons`, 기본 1)로 아이콘 표시를 켜고 끌 수 있으며, 아이콘은 CPU/GPU 행에서 같은 열에 맞춰지고 값 바로 옆에 붙습니다
 - **좁은 슬롯 자동 접기 + 회전** — 후순위 항목을 하나의 회전 셀로 합쳐 일정 간격마다 순환, 최소 고정 열 유지
 - **다이내믹 색상** — 온도·사용률·전력 수준에 따라 색상 변화
 - **CPU / GPU 표시 선택** — CPU는 항상 표시, GPU는 설정에서 표시를 켜거나 끌 수 있음 (`showGpu`)
@@ -102,6 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **트레이 아이콘 우클릭**: `설정...`, `소개...`, `위젯 다시 시작`, `종료`
 - **트레이 아이콘 왼쪽 더블클릭**: 설정 창
 - **설정 항목**: 배치, 줄 수, 표시 항목(메모리 포함), 우선순위, 최소 고정 열, 회전 간격, GPU 표시 on/off, GPU 선택(시스템 GPU 이름),
+  팬 속도 % 표시, 메모리 사용량 % 표시,
   언어 (한국어 / English), Windows 시작 시 자동 실행, 오른쪽 배치 시 시작·앱 목록 왼쪽 이동
 - 설정은 `HKCU\Software\TaskbarSysMon`에 저장되며 1초 내 반영됩니다.
   명령줄로 변경하려면 `native\set-settings.ps1`을 사용합니다.
@@ -158,8 +163,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.6a.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.6a.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.6b.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.6b.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:

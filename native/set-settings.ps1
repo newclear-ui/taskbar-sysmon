@@ -11,6 +11,9 @@ param(
     [ValidateSet(0, 1)][int]$ShowPower = -1,
     [ValidateSet(0, 1)][int]$ShowFan = -1,
     [ValidateSet(0, 1)][int]$ShowMem = -1,
+    [ValidateSet(0, 1)][int]$FanPercent = -1,
+    [ValidateSet(0, 1)][int]$MemPercent = -1,
+    [ValidateSet(0, 1)][int]$MetricIcons = -1,
     [ValidateSet(0, 1)][int]$ShowGpu = -1,
     [ValidateRange(0, 15)][int]$GpuIndex = -1,
     [string]$ItemOrder,
@@ -38,6 +41,9 @@ if ($ShowClock -ge 0) { Set-Int 'showClock' $ShowClock }
 if ($ShowPower -ge 0) { Set-Int 'showPower' $ShowPower }
 if ($ShowFan -ge 0) { Set-Int 'showFan' $ShowFan }
 if ($ShowMem -ge 0) { Set-Int 'showMem' $ShowMem }
+if ($FanPercent -ge 0) { Set-Int 'fanPercent' $FanPercent }
+if ($MemPercent -ge 0) { Set-Int 'memPercent' $MemPercent }
+if ($MetricIcons -ge 0) { Set-Int 'metricIcons' $MetricIcons }
 if ($ShowGpu -ge 0) { Set-Int 'showGpu' $ShowGpu }
 if ($GpuIndex -ge 0) { Set-Int 'gpuIndex' $GpuIndex }
 if ($PSBoundParameters.ContainsKey('ItemOrder')) { Set-Str 'itemOrder' $ItemOrder }
@@ -47,6 +53,7 @@ if ($ShiftTaskbarLeft -ge 0) { Set-Int 'shiftTaskbarLeft' $ShiftTaskbarLeft }
 if ($PSBoundParameters.ContainsKey('Language')) { Set-Str 'language' $Language }
 
 Get-ItemProperty -Path $key |
-    Select-Object placement, lines, showTemp, showLoad, showClock, showPower, showFan, showMem, showGpu,
+    Select-Object placement, lines, showTemp, showLoad, showClock, showPower, showFan, showMem,
+                  fanPercent, memPercent, metricIcons, showGpu,
                   gpuIndex, itemOrder, minVisible, rotateSeconds, shiftTaskbarLeft, language |
     Format-List | Out-String

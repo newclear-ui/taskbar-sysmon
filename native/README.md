@@ -80,6 +80,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - 줄 수: 2줄 / 1줄
   - 표시 항목: 온도·사용률·클럭·전력·팬·메모리 (최소 1개)
   - 메모리: CPU 행은 시스템 RAM 사용량, GPU 행은 GPU 메모리 사용량을 GB 단위로 표시
+  - 표시 옵션: `팬 속도 %로 표시`(`fanPercent`), `메모리 사용량 %로 표시`(`memPercent`) — 기본 0
+    - 팬 %는 GPU 드라이버 제공 %를 우선 사용하고, RPM 소스(CPU 팬 등)는 3000 RPM을 100%로 환산한 참고값
+    - 팬·메모리 값 앞에 팬(사각 팬) 아이콘과 작은 RAM 모듈 아이콘을 표시해 `%` 항목을 구분
+    - `팬·메모리 아이콘 표시`(`metricIcons`, 기본 1)로 아이콘 on/off (CPU/GPU 행 같은 열 정렬, 값 바로 옆 배치)
   - 우선순위: 목록 + ▲ 위로 / ▼ 아래로 (왼쪽→오른쪽 순서)
   - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
   - GPU 표시 on/off — CPU는 항상 표시, GPU 행은 설정에서 끌 수 있음 (`showGpu`)
@@ -110,6 +114,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 .\native\set-settings.ps1 -ShowFan 0           # 항목 on/off (0/1)
 .\native\set-settings.ps1 -ShowGpu 0           # GPU 행 표시 on/off (CPU는 항상 표시)
 .\native\set-settings.ps1 -ShowMem 0           # 메모리 항목 표시 on/off
+.\native\set-settings.ps1 -FanPercent 1        # 팬 속도 %로 표시 (0/1)
+.\native\set-settings.ps1 -MemPercent 1        # 메모리 사용량 %로 표시 (0/1)
+.\native\set-settings.ps1 -MetricIcons 0        # 팬·메모리 미니 아이콘 표시 on/off (0/1)
 .\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
 .\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
 .\native\set-settings.ps1 -GpuIndex 0
@@ -117,7 +124,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 ```
 
 기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan,mem`,
-`showMem=1`, `showGpu=1`, `minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`, `shiftTaskbarLeft=1`.
+`showMem=1`, `fanPercent=0`, `memPercent=0`, `metricIcons=1`, `showGpu=1`, `minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`,
+`shiftTaskbarLeft=1`.
 
 ## 로그
 

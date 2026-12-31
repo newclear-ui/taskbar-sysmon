@@ -243,6 +243,9 @@ function Seed-Settings {
         showPower = 1
         showFan = 1
         showMem = 1
+        fanPercent = 0
+        memPercent = 0
+        metricIcons = 1
         showGpu = 1
         gpuIndex = 0
         minVisible = 2

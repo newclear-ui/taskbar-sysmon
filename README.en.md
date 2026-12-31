@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.6a.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.6a.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.6b.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.6b.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -28,6 +28,10 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - If there is not enough room on the right, only Start/Search/running app icons shift left by the needed amount (tray and weather stay in place)
 - **1 / 2 lines**, **item on/off** (temp, usage, clock, power, fan, memory), **item order**
 - **Memory usage** — CPU row shows system RAM usage, GPU row shows GPU memory usage in GB
+- **Fan / memory as %** — enable `Show fan as %` and `Show memory as %` under Display options in Settings
+  - `fanPercent` / `memPercent` (default 0). CPU fan RPM sources are converted with 3000 RPM = 100% as a reference; GPU fan percent from the driver is used directly
+  - A square fan icon and a small RAM-module icon are drawn before fan/memory values so multiple `%` metrics stay distinguishable
+  - `Show fan/memory icons` (`metricIcons`, default 1) toggles the icons; icons line up in a fixed column across CPU/GPU rows and sit next to the value
 - **Auto-collapse + rotation in narrow slots** — lower-priority items merge into one rotating cell with a configurable minimum number of fixed columns
 - **Dynamic colors** — colors change with temperature, usage, and power levels
 - **CPU / GPU visibility** — CPU is always shown; GPU can be turned on or off in Settings (`showGpu`)
@@ -100,7 +104,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
-  GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, shift Start/apps left on right placement
+  GPU visibility on/off, GPU selection, fan as %, memory as %, language (Korean / English), run at Windows startup,
+  shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.
   Use `native\set-settings.ps1` to change them from the command line.
 

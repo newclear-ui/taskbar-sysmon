@@ -98,6 +98,9 @@ struct Settings {
     bool showPower = true;
     bool showFan = true;
     bool showMem = true;
+    bool fanPercent = false;
+    bool memPercent = false;
+    bool metricIcons = true;
     bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder = L"temp,load,clock,power,fan,mem";
@@ -115,6 +118,9 @@ struct Config {
     bool showPower = true;
     bool showFan = true;
     bool showMem = true;
+    bool fanPercent = false;
+    bool memPercent = false;
+    bool metricIcons = true;
     bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder;
@@ -168,6 +174,9 @@ void LoadSettings() {
     s.showPower = readInt(L"showPower", 1) != 0;
     s.showFan = readInt(L"showFan", 1) != 0;
     s.showMem = readInt(L"showMem", 1) != 0;
+    s.fanPercent = readInt(L"fanPercent", 0) != 0;
+    s.memPercent = readInt(L"memPercent", 0) != 0;
+    s.metricIcons = readInt(L"metricIcons", 1) != 0;
     if (!(s.showTemp || s.showLoad || s.showClock || s.showPower || s.showFan || s.showMem)) s.showTemp = true;
     s.showGpu = readInt(L"showGpu", 1) != 0;
     s.gpuIndex = std::max(0, readInt(L"gpuIndex", 0));
@@ -244,6 +253,8 @@ struct DeviceMetrics {
     bool fanIsPercent = false;
     bool hasMem = false;
     double memGB = 0.0;
+    bool hasMemPercent = false;
+    double memPercent = 0.0;
 };
 
 // ============================================================================
@@ -368,7 +379,18 @@ std::wstring FmtMem(double gb) {
     return b;
 }
 
-void BuildCells(const DeviceMetrics& m, Cell out[kMetricCount]) {
+// Fan tach readings are RPM only for desktop Super I/O / laptop EC providers.
+// The percentage view is a reference conversion (3000 RPM = 100%).
+const double kFanMaxRpm = 3000.0;
+
+double FanDisplayPercent(const DeviceMetrics& m) {
+    double p = m.fanIsPercent ? m.fan : (m.fan / kFanMaxRpm * 100.0);
+    if (p < 0.0) p = 0.0;
+    if (p > 100.0) p = 100.0;
+    return p;
+}
+
+void BuildCells(const DeviceMetrics& m, const Config& cfg, Cell out[kMetricCount]) {
     if (m.hasTemp && m.temp > -40.0 && m.temp < 200.0) {
         out[0] = {FmtInt(m.temp), L"°C", TempLevel(m), false};
     } else {
@@ -390,12 +412,20 @@ void BuildCells(const DeviceMetrics& m, Cell out[kMetricCount]) {
         out[3] = {L"—", L"", Level::Neutral, true};
     }
     if (m.hasFan) {
-        out[4] = {FmtInt(m.fan), m.fanIsPercent ? L"%" : L"RPM", FanLevel(m), false};
+        if (m.fanIsPercent || cfg.fanPercent) {
+            out[4] = {FmtInt(FanDisplayPercent(m)), L"%", FanLevel(m), false};
+        } else {
+            out[4] = {FmtInt(m.fan), L"RPM", FanLevel(m), false};
+        }
     } else {
         out[4] = {L"—", L"", Level::Neutral, true};
     }
     if (m.hasMem && m.memGB >= 0.0) {
-        out[5] = {FmtMem(m.memGB), L"GB", Level::Neutral, false};
+        if (cfg.memPercent && m.hasMemPercent) {
+            out[5] = {FmtInt(m.memPercent), L"%", Level::Neutral, false};
+        } else {
+            out[5] = {FmtMem(m.memGB), L"GB", Level::Neutral, false};
+        }
     } else {
         out[5] = {L"—", L"", Level::Neutral, true};
     }
@@ -483,6 +513,95 @@ void DrawGpuIcon(Graphics& g, float x, float y, float w, float h, const Rgb& rgb
     g.DrawLine(&pen, x + 9.2f * ux, y + 11.6f * uy, x + 9.2f * ux, y + 13.0f * uy);
     g.DrawLine(&pen, x + 13.0f * ux, y + 11.6f * uy, x + 13.0f * ux, y + 13.0f * uy);
 }
+
+// Tiny metric-type icons: square fan (fan blades) and memory (RAM stick).
+const float kMetricIconSize = 15.0f; // logical px (fan)
+const float kMemoryIconW = 10.0f;   // logical px (RAM stick)
+const float kMemoryIconH = 8.0f;
+const float kMetricIconGap = 1.0f;
+const int kFanIconPad = 16;
+const int kMemoryIconPad = 12;
+bool MetricIconEnabled(const Config& cfg, int metricIdx) {
+    return cfg.metricIcons && (metricIdx == 4 || metricIdx == 5);
+}
+
+float MetricIconWidth(int metricIdx, float s) {
+    if (metricIdx == 5) return kMemoryIconW * s;
+    if (metricIdx == 4) return kMetricIconSize * s;
+    return 0.0f;
+}
+
+float MetricPrefixWidth(int metricIdx, float s) {
+    if (metricIdx == 5) return (kMemoryIconW + kMetricIconGap) * s;
+    if (metricIdx == 4) return (kMetricIconSize + kMetricIconGap) * s;
+    return 0.0f;
+}
+
+void DrawMemoryIcon(Graphics& g, float x, float centerY, float w, float h, const Color& col) {
+    // Simplified RAM stick: rounded body + 3 chip blocks + 4 bottom pins.
+    float ux = w / 30.0f, uy = h / 24.0f;
+    float u = std::min(ux, uy);
+    float y = centerY - h / 2.0f;
+    Pen pen(col, 2.5f * u);
+    pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+    pen.SetLineJoin(LineJoinRound);
+    GraphicsPath body;
+    AddRoundRect(body, x + 3.0f * ux, y + 4.0f * uy, 24.0f * ux, 16.0f * uy, 2.5f * u);
+    g.DrawPath(&pen, &body);
+    SolidBrush br(col);
+    for (int i = 0; i < 3; ++i) {
+        float bx = x + (7.3f + i * 5.7f) * ux;
+        GraphicsPath chip;
+        AddRoundRect(chip, bx, y + 8.0f * uy, 3.6f * ux, 4.0f * uy, 0.5f * u);
+        g.FillPath(&br, &chip);
+    }
+    for (int i = 0; i < 4; ++i) {
+        float px = x + (7.3f + i * 4.85f) * ux;
+        g.DrawLine(&pen, px, y + 20.0f * uy, px, y + 22.2f * uy);
+    }
+}
+
+void DrawFanIcon(Graphics& g, float x, float y, float size, const Color& col) {
+    // Simplified square ventilation fan from the reference: rounded square
+    // housing + 4 corner screws + 4 solid teardrop blades + solid hub.
+    float u = size / 24.0f;
+    float cx = x + 12.0f * u, cy = y + 12.0f * u;
+    Pen pen(col, 2.0f * u);
+    pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+    pen.SetLineJoin(LineJoinRound);
+    GraphicsPath frame;
+    AddRoundRect(frame, x + 2.5f * u, y + 2.5f * u, 19.0f * u, 19.0f * u, 3.5f * u);
+    g.DrawPath(&pen, &frame);
+    SolidBrush br(col);
+    const float screw = 1.45f * u;
+    g.FillEllipse(&br, x + 5.0f * u - screw, y + 5.0f * u - screw, screw * 2, screw * 2);
+    g.FillEllipse(&br, x + 19.0f * u - screw, y + 5.0f * u - screw, screw * 2, screw * 2);
+    g.FillEllipse(&br, x + 5.0f * u - screw, y + 19.0f * u - screw, screw * 2, screw * 2);
+    g.FillEllipse(&br, x + 19.0f * u - screw, y + 19.0f * u - screw, screw * 2, screw * 2);
+    for (int i = 0; i < 4; ++i) {
+        GraphicsState st = g.Save();
+        g.TranslateTransform(cx, cy);
+        g.RotateTransform(static_cast<float>(45 + i * 90));
+        GraphicsPath blade;
+        blade.AddBezier(0.0f, -1.7f * u, 0.0f, -4.6f * u, 1.5f * u, -6.8f * u, 3.8f * u, -6.8f * u);
+        blade.AddBezier(3.8f * u, -6.8f * u, 5.2f * u, -4.8f * u, 4.2f * u, -2.1f * u, 1.6f * u, -1.3f * u);
+        blade.CloseFigure();
+        g.FillPath(&br, &blade);
+        g.Restore(st);
+    }
+    g.FillEllipse(&br, cx - 2.1f * u, cy - 2.1f * u, 4.2f * u, 4.2f * u);
+}
+
+void DrawMetricIcon(Graphics& g, int metricIdx, bool isCpu, float x, float centerY, float s, const Color& col) {
+    if (metricIdx == 4) {
+        float size = kMetricIconSize * s;
+        DrawFanIcon(g, x, centerY - size / 2.0f, size, col);
+    } else if (metricIdx == 5) {
+        DrawMemoryIcon(g, x, centerY, kMemoryIconW * s, kMemoryIconH * s, col);
+    }
+}
+
+
 
 class CapsuleRenderer {
 public:
@@ -574,8 +693,8 @@ private:
     }
 
     void Prepare(const RenderData& d) {
-        BuildCells(d.cpu, cellsCpu_);
-        BuildCells(d.gpu, cellsGpu_);
+        BuildCells(d.cpu, d.cfg, cellsCpu_);
+        BuildCells(d.gpu, d.cfg, cellsGpu_);
         labelCpu_ = L"CPU";
         if (d.gpuCount > 1 && d.gpuSelected >= 0) {
             wchar_t b[16];
@@ -651,6 +770,9 @@ private:
                     if (ci < kMetricCount) {
                         w = MeasureW(g, c.num, numFonts[ci]);
                         if (!c.unit.empty()) w += unitGap + MeasureW(g, c.unit, unitFont);
+                        if (!c.missing && MetricIconEnabled(d.cfg, ci)) {
+                            w += MetricPrefixWidth(ci, (float)s);
+                        }
                     } else {
                         w = rotCellW;
                     }
@@ -702,26 +824,42 @@ private:
         sig_ = sg;
     }
 
-    void DrawValue2(Graphics& g, Font& numFont, Font& unitFont, const Cell& c, float colRight, float baseline,
-                    float unitGap, const Palette& pal) {
+    void DrawValue2(Graphics& g, int metricIdx, bool isCpu, Font& numFont, Font& unitFont, const Cell& c,
+                    float colLeft, float colRight, float baseline, float unitGap, const Palette& pal, float s,
+                    const Config& cfg) {
         Rgb rgb = c.missing ? pal.dim : LevelRgb(c.level, pal);
         float wNum = MeasureW(g, c.num, numFont);
         float wUnit = c.unit.empty() ? 0.0f : MeasureW(g, c.unit, unitFont);
-        float total = wNum + (c.unit.empty() ? 0.0f : unitGap + wUnit);
-        float x = colRight - total;
-        DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), x, baseline);
+        bool showIcon = !c.missing && MetricIconEnabled(cfg, metricIdx);
+        float tx = 0.0f;
+        if (showIcon) {
+            // Fixed icon column for CPU/GPU alignment, with the number directly
+            // after the icon (left-aligned group) so they stay visually paired.
+            DrawMetricIcon(g, metricIdx, isCpu, colLeft, baseline - 5.25f * s, s, MakeColor(rgb, 225));
+            tx = colLeft + MetricIconWidth(metricIdx, s) + kMetricIconGap * s;
+        } else {
+            float total = wNum + (c.unit.empty() ? 0.0f : unitGap + wUnit);
+            tx = colRight - total;
+        }
+        DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), tx, baseline);
         if (!c.unit.empty()) {
-            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), x + wNum + unitGap, baseline);
+            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), tx + wNum + unitGap, baseline);
         }
     }
 
-    void DrawValueInline(Graphics& g, Font& numFont, Font& unitFont, const Cell& c, float x, float baseline,
-                         float unitGap, const Palette& pal) {
+    void DrawValueInline(Graphics& g, int metricIdx, bool isCpu, Font& numFont, Font& unitFont, const Cell& c,
+                         float x, float baseline, float unitGap, const Palette& pal, float s, const Config& cfg) {
         Rgb rgb = c.missing ? pal.dim : LevelRgb(c.level, pal);
-        DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), x, baseline);
+        bool showIcon = !c.missing && MetricIconEnabled(cfg, metricIdx);
+        float tx = x;
+        if (showIcon) {
+            DrawMetricIcon(g, metricIdx, isCpu, x, baseline - 5.25f * s, s, MakeColor(rgb, 225));
+            tx = x + MetricIconWidth(metricIdx, s) + kMetricIconGap * s;
+        }
+        DrawTextBaseline(g, c.num, numFont, MakeColor(rgb), tx, baseline);
         if (!c.unit.empty()) {
             float wNum = MeasureW(g, c.num, numFont);
-            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), x + wNum + unitGap, baseline);
+            DrawTextBaseline(g, c.unit, unitFont, MakeColor(rgb, pal.unitAlpha), tx + wNum + unitGap, baseline);
         }
     }
 
@@ -779,7 +917,8 @@ private:
                     int cellIdx = (ci < kMetricCount) ? ci : layout_.rotMetric;
                     float cw = layout_.colW[i] * s;
                     if (RowMetricAvailable(d, isCpu, cellIdx)) {
-                        DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, pal);
+                        DrawValue2(g, cellIdx, isCpu, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx],
+                                   cx, cx + cw, baseline, unitGap, pal, s, d.cfg);
                     }
                     cx += cw + kGap2 * s;
                 }
@@ -813,7 +952,8 @@ private:
                     int ci = layout_.cols[i];
                     int cellIdx = (ci < kMetricCount) ? ci : layout_.rotMetric;
                     if (!RowMetricAvailable(d, isCpu, cellIdx)) continue;
-                    DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, pal);
+                    DrawValueInline(g, cellIdx, isCpu, *numFonts[cellIdx], fUnit, cells[cellIdx],
+                                    segs[i + 1].x, baseline, unitGap, pal, s, d.cfg);
                 }
             };
             drawGroup(true, layout_.g1);
@@ -833,6 +973,7 @@ struct GpuSummary {
     std::wstring name;
     std::wstring key;
     std::wstring vendor;
+    double memTotalGB = 0.0;
 };
 
 namespace sensors {
@@ -1293,9 +1434,13 @@ private:
                 unsigned long long used = ms.ullTotalPhys > ms.ullAvailPhys ? ms.ullTotalPhys - ms.ullAvailPhys : 0;
                 cpu.hasMem = true;
                 cpu.memGB = static_cast<double>(used) / (1024.0 * 1024.0 * 1024.0);
+                cpu.hasMemPercent = true;
+                cpu.memPercent = 100.0 * static_cast<double>(used) / static_cast<double>(ms.ullTotalPhys);
             } else {
                 cpu.hasMem = false;
                 cpu.memGB = 0.0;
+                cpu.hasMemPercent = false;
+                cpu.memPercent = 0.0;
             }
 
             UpdateCoreTemp();
@@ -1399,6 +1544,12 @@ private:
                         }
                         g.key = key;
                         g.vendor = L"NVIDIA";
+                        if (nvml.getMemoryInfo) {
+                            sensors::nvmlMemory_t mi{};
+                            if (nvml.getMemoryInfo(h, &mi) == sensors::NVML_SUCCESS && mi.total > 0) {
+                                g.memTotalGB = static_cast<double>(mi.total) / (1024.0 * 1024.0 * 1024.0);
+                            }
+                        }
                         gpus.push_back(g);
                         handles.push_back(h);
                         amdIndices.push_back(-1);
@@ -1513,6 +1664,15 @@ private:
                                 } else {
                                     g.vendor = L"Other";
                                 }
+                                {
+                                    const double gib = 1024.0 * 1024.0 * 1024.0;
+                                    const unsigned long long ded = static_cast<unsigned long long>(d.DedicatedVideoMemory);
+                                    const unsigned long long sh = static_cast<unsigned long long>(d.SharedSystemMemory);
+                                    g.memTotalGB = static_cast<double>(ded) / gib;
+                                    // iGPU/UMA adapters expose a small dedicated aperture;
+                                    // include the shared system memory share they report.
+                                    if (ded < (1ull << 30)) g.memTotalGB += static_cast<double>(sh) / gib;
+                                }
                                 // Remote Desktop / indirect display sessions can expose
                                 // the same physical GPU as a second DXGI adapter with a
                                 // different LUID. Skip such clones when no matching
@@ -1592,6 +1752,18 @@ private:
             gpu.name = gpus[selected].name;
             gpu.fanIsPercent = true;
             gpu.tempLimit = 85.0;
+            auto setGpuMemory = [&](double usedGB) {
+                gpu.hasMem = true;
+                gpu.memGB = usedGB;
+                const double totalGB = gpus[selected].memTotalGB;
+                if (totalGB > 0.0) {
+                    double pct = 100.0 * usedGB / totalGB;
+                    if (pct < 0.0) pct = 0.0;
+                    if (pct > 100.0) pct = 100.0;
+                    gpu.hasMemPercent = true;
+                    gpu.memPercent = pct;
+                }
+            };
             sensors::nvmlDevice_t h = handles[selected];
             if (!h) {
                 gpuvendor::Telemetry t;
@@ -1611,8 +1783,7 @@ private:
                         }
                         double memGB = 0.0;
                         if (gpuMemory.Poll(adapterLuidKeys[selected], &memGB)) {
-                            gpu.hasMem = true;
-                            gpu.memGB = memGB;
+                            setGpuMemory(memGB);
                         }
                     }
                     if (!gpuMetricsLogged && (gpu.hasLoad || gpu.hasMem)) {
@@ -1662,8 +1833,7 @@ private:
                     adapterLuidKeys[selected] != 0) {
                     double memGB = 0.0;
                     if (gpuMemory.Poll(adapterLuidKeys[selected], &memGB)) {
-                        gpu.hasMem = true;
-                        gpu.memGB = memGB;
+                        setGpuMemory(memGB);
                     }
                 }
                 if (!gpuMetricsLogged &&
@@ -1723,6 +1893,8 @@ private:
                     unsigned long long used = mi.used <= mi.total ? mi.used : mi.total;
                     gpu.hasMem = true;
                     gpu.memGB = static_cast<double>(used) / (1024.0 * 1024.0 * 1024.0);
+                    gpu.hasMemPercent = true;
+                    gpu.memPercent = 100.0 * static_cast<double>(used) / static_cast<double>(mi.total);
                 }
             }
         }
@@ -2439,6 +2611,9 @@ void TickWidget(HWND hwnd) {
     cfg.showPower = s.showPower;
     cfg.showFan = s.showFan;
     cfg.showMem = s.showMem;
+    cfg.fanPercent = s.fanPercent;
+    cfg.memPercent = s.memPercent;
+    cfg.metricIcons = s.metricIcons;
     cfg.showGpu = s.showGpu;
     cfg.gpuIndex = s.gpuIndex;
     cfg.itemOrder = s.itemOrder;
@@ -2472,14 +2647,19 @@ void TickWidget(HWND hwnd) {
     {
         // Tighter per-metric widths; fan width depends on the units actually present
         // (CPU RPM needs room, GPU % / missing "--" does not).
-        bool pctFan = (rd.cpu.hasFan && rd.cpu.fanIsPercent) || (rd.gpu.hasFan && rd.gpu.fanIsPercent);
-        bool rpmFan = (rd.cpu.hasFan && !rd.cpu.fanIsPercent) || (rd.gpu.hasFan && !rd.gpu.fanIsPercent);
+        bool pctFan = (rd.cpu.hasFan && (rd.cpu.fanIsPercent || cfg.fanPercent)) ||
+                      (rd.gpu.hasFan && (rd.gpu.fanIsPercent || cfg.fanPercent));
+        bool rpmFan = (rd.cpu.hasFan && !(rd.cpu.fanIsPercent || cfg.fanPercent)) ||
+                      (rd.gpu.hasFan && !(rd.gpu.fanIsPercent || cfg.fanPercent));
+        bool memPctMode = cfg.memPercent &&
+                          ((rd.cpu.hasMem && rd.cpu.hasMemPercent) ||
+                           (rd.gpu.present && rd.gpu.hasMem && rd.gpu.hasMemPercent));
         rd.colW[0] = 38; // temp  "88°C"
         rd.colW[1] = 30; // load  "99%"
         rd.colW[2] = 52; // clock "4.55GHz"
         rd.colW[3] = 40; // power "142W"
-        rd.colW[4] = rpmFan ? 58 : (pctFan ? 36 : 22);
-        rd.colW[5] = 54; // memory "18.4GB" / "128.4GB"
+        rd.colW[4] = (rpmFan ? 56 : (pctFan ? 34 : 22)) + (cfg.metricIcons ? kFanIconPad : 0);
+        rd.colW[5] = (memPctMode ? 33 : 53) + (cfg.metricIcons ? kMemoryIconPad : 0); // memory "18.4GB" / "73%"
     }
     {
         DWORD light = 0, sz = sizeof(light);

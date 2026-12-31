@@ -42,7 +42,7 @@ const wchar_t* kAboutWndClass = L"TaskbarSysMonV2AboutWnd";
 const wchar_t* kSettingsRegKey = L"Software\\TaskbarSysMon";
 const wchar_t* kRunRegKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
-const wchar_t* kAppVersion = L"0.1.6a";
+const wchar_t* kAppVersion = L"0.1.6b";
 
 const UINT WM_APP_TRAY = WM_APP + 10;
 const UINT WM_APP_SUPERVISOR_STOPPED = WM_APP + 11;
@@ -74,6 +74,9 @@ const int IDC_SET_LANGUAGE = 2023;
 const int IDC_SET_SHOWGPU = 2024;
 const int IDC_SET_MEM = 2025;
 const int IDC_SET_LOGS = 2026;
+const int IDC_SET_FANPCT = 2027;
+const int IDC_SET_MEMPCT = 2028;
+const int IDC_SET_METRICICONS = 2029;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
 
@@ -347,6 +350,9 @@ struct UiConfig {
     std::wstring placement = L"left";
     int lines = 2;
     bool show[6] = {true, true, true, true, true, true}; // temp, load, clock, power, fan, mem
+    bool fanPercent = false;
+    bool memPercent = false;
+    bool metricIcons = true;
     bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder = L"temp,load,clock,power,fan,mem";
@@ -415,6 +421,9 @@ void LoadUiConfig(UiConfig& c) {
         c.show[3] = RegGetInt(key, L"showPower", 1) != 0;
         c.show[4] = RegGetInt(key, L"showFan", 1) != 0;
         c.show[5] = RegGetInt(key, L"showMem", 1) != 0;
+        c.fanPercent = RegGetInt(key, L"fanPercent", 0) != 0;
+        c.memPercent = RegGetInt(key, L"memPercent", 0) != 0;
+        c.metricIcons = RegGetInt(key, L"metricIcons", 1) != 0;
         c.showGpu = RegGetInt(key, L"showGpu", 1) != 0;
         DWORD gi = RegGetInt(key, L"gpuIndex", 0);
         c.gpuIndex = static_cast<int>(gi > 15 ? 15 : gi);
@@ -447,6 +456,9 @@ bool SaveUiConfig(const UiConfig& c) {
     ok &= RegSetInt(key, L"showPower", c.show[3] ? 1u : 0u);
     ok &= RegSetInt(key, L"showFan", c.show[4] ? 1u : 0u);
     ok &= RegSetInt(key, L"showMem", c.show[5] ? 1u : 0u);
+    ok &= RegSetInt(key, L"fanPercent", c.fanPercent ? 1u : 0u);
+    ok &= RegSetInt(key, L"memPercent", c.memPercent ? 1u : 0u);
+    ok &= RegSetInt(key, L"metricIcons", c.metricIcons ? 1u : 0u);
     ok &= RegSetInt(key, L"showGpu", c.showGpu ? 1u : 0u);
     ok &= RegSetInt(key, L"gpuIndex", static_cast<DWORD>(c.gpuIndex < 0 ? 0 : c.gpuIndex));
     ok &= RegSetStr(key, L"itemOrder", c.itemOrder.empty() ? L"temp,load,clock,power,fan,mem" : c.itemOrder);
@@ -634,6 +646,9 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     c.placement = (pi == 1) ? L"right" : L"left";
     int li = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_LINES, CB_GETCURSEL, 0, 0));
     c.lines = (li == 1) ? 1 : 2;
+    c.fanPercent = IsDlgButtonChecked(dlg, IDC_SET_FANPCT) == BST_CHECKED;
+    c.memPercent = IsDlgButtonChecked(dlg, IDC_SET_MEMPCT) == BST_CHECKED;
+    c.metricIcons = IsDlgButtonChecked(dlg, IDC_SET_METRICICONS) == BST_CHECKED;
     if (!ReadCheckboxes(dlg, c.show)) {
         MessageBoxW(dlg, T(L"최소 한 개의 표시 항목을 선택해야 합니다.", L"Select at least one visible item."),
                     L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
@@ -667,9 +682,10 @@ void SettingsApply(HWND dlg, bool closeAfter) {
     bool ok = SaveUiConfig(c);
     bool autorun = IsDlgButtonChecked(dlg, IDC_SET_AUTORUN) == BST_CHECKED;
     ok = SetAutorunPref(autorun) && ok;
-    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d showGpu=%d gpu=%d autorun=%d shiftLeft=%d language=%ls",
+    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d showGpu=%d gpu=%d fanPct=%d memPct=%d icons=%d autorun=%d shiftLeft=%d language=%ls",
                 c.placement.c_str(), c.lines, c.itemOrder.c_str(), c.minVisible, c.rotateSeconds, c.showGpu ? 1 : 0,
-                c.gpuIndex, autorun ? 1 : 0, c.shiftTaskbarLeft ? 1 : 0, c.language.c_str());
+                c.gpuIndex, c.fanPercent ? 1 : 0, c.memPercent ? 1 : 0, c.metricIcons ? 1 : 0, autorun ? 1 : 0,
+                c.shiftTaskbarLeft ? 1 : 0, c.language.c_str());
     bool oldEnglish = g_english;
     bool newEnglish = (c.language == L"en");
     if (ok && newEnglish != oldEnglish) {
@@ -880,26 +896,35 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 }
             }
 
+            // Group 4: display units / icons
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"표시 옵션", L"Display options"), BS_GROUPBOX, 12, 416, 436, 78, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"팬 속도 %로 표시", L"Show fan as %"),
+                     BS_AUTOCHECKBOX | WS_TABSTOP, 28, 438, 176, 20, IDC_SET_FANPCT, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"메모리 사용량 %로 표시", L"Show memory as %"),
+                     BS_AUTOCHECKBOX | WS_TABSTOP, 214, 438, 224, 20, IDC_SET_MEMPCT, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"팬·메모리 아이콘 표시", L"Show fan/memory icons"),
+                     BS_AUTOCHECKBOX | WS_TABSTOP, 28, 461, 240, 20, IDC_SET_METRICICONS, f);
+
             // Autostart + status + buttons
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"Windows 시작 시 자동 실행", L"Run at Windows startup"),
-                     BS_AUTOCHECKBOX | WS_TABSTOP, 16, 420, 220, 20, IDC_SET_AUTORUN, f);
-            MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 422, 208, 18, IDC_SET_STATUS, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"로그 보기", L"View log"), BS_PUSHBUTTON | WS_TABSTOP, 16, 446, 96, 26,
+                     BS_AUTOCHECKBOX | WS_TABSTOP, 16, 504, 220, 20, IDC_SET_AUTORUN, f);
+            MakeCtrl(hwnd, 0, L"STATIC", L"", SS_LEFT, 240, 506, 208, 18, IDC_SET_STATUS, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"로그 보기", L"View log"), BS_PUSHBUTTON | WS_TABSTOP, 16, 530, 96, 26,
                      IDC_SET_LOGS, f);
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 120, 451, 48, 18, 0, f);
-            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 170, 446, 66, 200,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"언어:", L"Language:"), SS_LEFT, 120, 535, 48, 18, 0, f);
+            HWND lang = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 170, 530, 66, 200,
                                  IDC_SET_LANGUAGE, f);
             SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"한국어"));
             SendMessageW(lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English"));
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"확인", L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 447, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"확인", L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, 240, 531, 64, 28,
                      IDC_SET_OK, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"적용", L"Apply"), BS_PUSHBUTTON | WS_TABSTOP, 312, 447, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"적용", L"Apply"), BS_PUSHBUTTON | WS_TABSTOP, 312, 531, 64, 28,
                      IDC_SET_APPLY, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 384, 447, 64, 28,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 384, 531, 64, 28,
                      IDC_SET_CANCEL, f);
             wchar_t verLabel[96];
             swprintf_s(verLabel, L"Taskbar SysMon v%ls", kAppVersion);
-            MakeCtrl(hwnd, 0, L"STATIC", verLabel, SS_LEFT, 16, 481, 220, 16, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", verLabel, SS_LEFT, 16, 565, 220, 16, 0, f);
 
             UiConfig c;
             LoadUiConfig(c);
@@ -920,6 +945,9 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             if (gpuSel >= gpuItems) gpuSel = gpuItems > 0 ? gpuItems - 1 : 0;
             SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, gpuSel, 0);
             EnableWindow(GetDlgItem(hwnd, IDC_SET_GPU), c.showGpu);
+            CheckDlgButton(hwnd, IDC_SET_FANPCT, c.fanPercent ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_MEMPCT, c.memPercent ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_METRICICONS, c.metricIcons ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
             SendDlgItemMessageW(hwnd, IDC_SET_LANGUAGE, CB_SETCURSEL, c.language == L"en" ? 1 : 0, 0);
             if (!g_pendingStatus.empty()) {
@@ -1110,7 +1138,7 @@ void OpenSettingsWindow() {
     }
     LoadLanguage();
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 506,
+    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 590,
                                g_hTrayWnd);
     if (!h) {
         Log(L"settings window creation failed gle=%lu", GetLastError());
