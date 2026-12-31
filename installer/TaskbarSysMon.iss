@@ -48,6 +48,16 @@ english.InstallingService=Setting up sensor service...
 korean.InstallingService=센서 서비스 설정 중...
 english.LaunchApp=Start Taskbar SysMon
 korean.LaunchApp=Taskbar SysMon 시작
+english.AdditionalIcons=Additional icons:
+korean.AdditionalIcons=추가 아이콘:
+english.CreateStartMenu=Create Start Menu shortcuts
+korean.CreateStartMenu=시작 메뉴 바로가기 만들기
+english.CreateDesktopIcon=Create a desktop shortcut
+korean.CreateDesktopIcon=바탕화면 바로가기 만들기
+
+[Tasks]
+Name: "startmenu"; Description: "{cm:CreateStartMenu}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
 Source: "runtime.ps1"; Flags: dontcopy noencryption
@@ -68,9 +78,10 @@ Source: "runtime.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\native\set-settings.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Taskbar SysMon"; Filename: "{app}\TaskbarSysMonV2Agent.exe"
-Name: "{group}\Taskbar SysMon Settings"; Filename: "{app}\TaskbarSysMonV2Agent.exe"; Parameters: "settings"
-Name: "{group}\Uninstall Taskbar SysMon"; Filename: "{uninstallexe}"
+Name: "{group}\Taskbar SysMon"; Filename: "{app}\TaskbarSysMonV2Agent.exe"; Tasks: startmenu
+Name: "{group}\Taskbar SysMon Settings"; Filename: "{app}\TaskbarSysMonV2Agent.exe"; Parameters: "settings"; Tasks: startmenu
+Name: "{group}\Uninstall Taskbar SysMon"; Filename: "{uninstallexe}"; Tasks: startmenu
+Name: "{autodesktop}\Taskbar SysMon"; Filename: "{app}\TaskbarSysMonV2Agent.exe"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TaskbarSysMonV2Agent"; ValueData: """{app}\TaskbarSysMonV2Agent.exe"" run"; Flags: uninsdeletevalue
