@@ -1,4 +1,4 @@
-// Taskbar SysMon v2 — TaskbarSysMonV2Agent.exe
+﻿// Taskbar SysMon v2 — TaskbarSysMonV2Agent.exe
 //
 // Per-user agent + tray UI for the native (non-Windhawk) Taskbar SysMon v2.
 // Finds the explorer.exe process that owns the taskbar (Shell_TrayWnd) and
@@ -22,6 +22,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <dxgi.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
@@ -41,6 +42,7 @@ const wchar_t* kAboutWndClass = L"TaskbarSysMonV2AboutWnd";
 const wchar_t* kSettingsRegKey = L"Software\\TaskbarSysMon";
 const wchar_t* kRunRegKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
+const wchar_t* kAppVersion = L"0.1.6a";
 
 const UINT WM_APP_TRAY = WM_APP + 10;
 const UINT WM_APP_SUPERVISOR_STOPPED = WM_APP + 11;
@@ -704,6 +706,86 @@ void MoveOrderSelection(HWND dlg, int delta) {
     SetFocus(lb);
 }
 
+std::vector<std::wstring> GetSystemGpuNames() {
+    // Mirror the widget's GPU indexing: NVML devices first (NVIDIA), then DXGI
+    // adapters with NVIDIA skipped when NVML is available.
+    std::vector<std::wstring> nvmlNames;
+    {
+        typedef int nvmlReturn_t;
+        typedef void* nvmlDevice_t;
+        HMODULE mod = LoadLibraryW(L"nvml.dll");
+        if (!mod) mod = LoadLibraryW(L"C:\\Windows\\System32\\nvml.dll");
+        if (mod) {
+            auto init = reinterpret_cast<nvmlReturn_t (*)()>(GetProcAddress(mod, "nvmlInit_v2"));
+            auto shutdown = reinterpret_cast<nvmlReturn_t (*)()>(GetProcAddress(mod, "nvmlShutdown"));
+            auto getCount = reinterpret_cast<nvmlReturn_t (*)(unsigned int*)>(
+                GetProcAddress(mod, "nvmlDeviceGetCount_v2"));
+            auto getHandle = reinterpret_cast<nvmlReturn_t (*)(unsigned int, nvmlDevice_t*)>(
+                GetProcAddress(mod, "nvmlDeviceGetHandleByIndex_v2"));
+            auto getName = reinterpret_cast<nvmlReturn_t (*)(nvmlDevice_t, char*, unsigned int)>(
+                GetProcAddress(mod, "nvmlDeviceGetName"));
+            if (init && shutdown && getCount && getHandle && getName && init() == 0) {
+                unsigned int count = 0;
+                if (getCount(&count) == 0) {
+                    for (unsigned int i = 0; i < count; ++i) {
+                        nvmlDevice_t h = nullptr;
+                        if (getHandle(i, &h) != 0 || !h) continue;
+                        char name[128] = {};
+                        if (getName(h, name, sizeof(name)) != 0 || !name[0]) {
+                            nvmlNames.push_back(L"NVIDIA GPU");
+                            continue;
+                        }
+                        wchar_t wname[160] = {};
+                        int n = MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 160);
+                        if (n <= 0) n = MultiByteToWideChar(CP_ACP, 0, name, -1, wname, 160);
+                        nvmlNames.push_back(n > 0 ? wname : L"NVIDIA GPU");
+                    }
+                }
+                shutdown();
+            }
+            FreeLibrary(mod);
+        }
+    }
+
+    struct Entry {
+        UINT vendor;
+        UINT device;
+        UINT subsys;
+        std::wstring name;
+    };
+    std::vector<Entry> entries;
+    IDXGIFactory1* factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) && factory) {
+        for (UINT i = 0;; ++i) {
+            IDXGIAdapter1* adapter = nullptr;
+            if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND || !adapter) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if (SUCCEEDED(adapter->GetDesc1(&desc)) && desc.Description[0] &&
+                !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.VendorId != 0x1414) {
+                if (!(desc.VendorId == 0x10DE && !nvmlNames.empty())) {
+                    bool duplicate = false;
+                    if (desc.VendorId != 0x1002 && desc.VendorId != 0x8086) {
+                        for (const auto& e : entries) {
+                            if (e.vendor == desc.VendorId && e.device == (desc.DeviceId & 0xFFFFu) &&
+                                e.subsys == desc.SubSysId && e.name == desc.Description) {
+                                duplicate = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!duplicate) entries.push_back({desc.VendorId, desc.DeviceId & 0xFFFFu, desc.SubSysId,
+                                                       desc.Description});
+                }
+            }
+            adapter->Release();
+        }
+        factory->Release();
+    }
+    std::vector<std::wstring> names = nvmlNames;
+    for (const auto& e : entries) names.push_back(e.name);
+    return names;
+}
+
 LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
@@ -770,16 +852,33 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"GPU 표시", L"Show GPU"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 363, 94, 22,
                      IDC_SET_SHOWGPU, f);
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"GPU 인덱스:", L"GPU index:"), SS_LEFT, 130, 368, 78, 18, 0, f);
-            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 212, 363, 50, 240,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"GPU 선택:", L"GPU:"), SS_LEFT, 130, 368, 72, 18, 0, f);
+            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 204, 363, 232, 240,
                                 IDC_SET_GPU, f);
-            for (int i = 0; i <= 15; ++i) {
-                wchar_t b[8];
-                swprintf_s(b, L"%d", i);
-                SendMessageW(gpu, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
+            std::vector<std::wstring> gpuNames = GetSystemGpuNames();
+            int gpuItems = 0;
+            for (size_t i = 0; i < gpuNames.size() && i < 16; ++i) {
+                std::wstring label = gpuNames[i];
+                size_t dup = 0;
+                for (const auto& n : gpuNames) {
+                    if (_wcsicmp(n.c_str(), gpuNames[i].c_str()) == 0) ++dup;
+                }
+                if (dup > 1) {
+                    wchar_t suffix[32];
+                    swprintf_s(suffix, L" (%zu)", i);
+                    label += suffix;
+                }
+                SendMessageW(gpu, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+                ++gpuItems;
             }
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"0 = 첫 번째 GPU", L"0 = first GPU"),
-                     SS_LEFT, 270, 368, 170, 18, 0, f);
+            if (gpuItems == 0) {
+                for (int i = 0; i <= 15; ++i) {
+                    wchar_t b[8];
+                    swprintf_s(b, L"%d", i);
+                    SendMessageW(gpu, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
+                    ++gpuItems;
+                }
+            }
 
             // Autostart + status + buttons
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"Windows 시작 시 자동 실행", L"Run at Windows startup"),
@@ -798,6 +897,9 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                      IDC_SET_APPLY, f);
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 384, 447, 64, 28,
                      IDC_SET_CANCEL, f);
+            wchar_t verLabel[96];
+            swprintf_s(verLabel, L"Taskbar SysMon v%ls", kAppVersion);
+            MakeCtrl(hwnd, 0, L"STATIC", verLabel, SS_LEFT, 16, 481, 220, 16, 0, f);
 
             UiConfig c;
             LoadUiConfig(c);
@@ -813,7 +915,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             SendDlgItemMessageW(hwnd, IDC_SET_MINVIS, CB_SETCURSEL, c.minVisible - 1, 0);
             SendDlgItemMessageW(hwnd, IDC_SET_ROTATE, CB_SETCURSEL, c.rotateSeconds - 1, 0);
             CheckDlgButton(hwnd, IDC_SET_SHOWGPU, c.showGpu ? BST_CHECKED : BST_UNCHECKED);
-            SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, c.gpuIndex, 0);
+            int gpuSel = c.gpuIndex;
+            if (gpuSel < 0) gpuSel = 0;
+            if (gpuSel >= gpuItems) gpuSel = gpuItems > 0 ? gpuItems - 1 : 0;
+            SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, gpuSel, 0);
             EnableWindow(GetDlgItem(hwnd, IDC_SET_GPU), c.showGpu);
             CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
             SendDlgItemMessageW(hwnd, IDC_SET_LANGUAGE, CB_SETCURSEL, c.language == L"en" ? 1 : 0, 0);
@@ -883,7 +988,9 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.6  ·  v2 네이티브", L"v0.1.6  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            wchar_t aboutVer[96];
+            swprintf_s(aboutVer, T(L"v%ls  ·  v2 네이티브", L"v%ls  ·  v2 native"), kAppVersion);
+            MakeCtrl(hwnd, 0, L"STATIC", aboutVer, SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
@@ -1003,7 +1110,7 @@ void OpenSettingsWindow() {
     }
     LoadLanguage();
     EnsureUiClasses();
-    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 488,
+    HWND h = CreateFixedWindow(kSettingsWndClass, T(L"Taskbar SysMon 설정", L"Taskbar SysMon Settings"), 460, 506,
                                g_hTrayWnd);
     if (!h) {
         Log(L"settings window creation failed gle=%lu", GetLastError());

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TaskbarSysMonV2 VERSION 0.1.6.0 LANGUAGES CXX RC)
+project(TaskbarSysMonV2 VERSION 0.1.6.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,6 @@ target_link_libraries(TaskbarSysMonV2Widget PRIVATE
 add_executable(TaskbarSysMonV2Agent WIN32 agent/TaskbarSysMonV2Agent.cpp agent/agent.rc)
 target_compile_definitions(TaskbarSysMonV2Agent PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonV2Agent PRIVATE ${COMMON_OPTS})
-target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 gdi32 advapi32)
+target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 gdi32 advapi32 dxgi)
 target_link_options(TaskbarSysMonV2Agent PRIVATE
     "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")

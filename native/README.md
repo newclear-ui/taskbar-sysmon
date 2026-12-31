@@ -1,4 +1,4 @@
-# Taskbar SysMon v2 — 네이티브 구현
+﻿# Taskbar SysMon v2 — 네이티브 구현
 
 v2는 v1(Windhawk 모드, [`../windhawk/`](../windhawk/README.md))의 기능을 직접 Windows 셸
 (`explorer.exe`)에 구현한 버전입니다. v1 소스·설정은 그대로 보존되어 있으며
@@ -83,7 +83,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - 우선순위: 목록 + ▲ 위로 / ▼ 아래로 (왼쪽→오른쪽 순서)
   - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
   - GPU 표시 on/off — CPU는 항상 표시, GPU 행은 설정에서 끌 수 있음 (`showGpu`)
-  - GPU 인덱스(0~15, 0 = 첫 번째 GPU)
+  - GPU 선택(시스템 GPU 이름 표시, 저장값은 0부터의 인덱스)
   - 팬 속도를 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로 제외됨
   - **오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)** — 기본 켜짐, 설정 UI에서는 숨김(`shiftTaskbarLeft`, 기본 1).
     켜면 오른쪽 배치 중 작업표시줄 XAML의 앱 목록(`TaskbarFrameRepeater`) 오른쪽 여백을 필요한 만큼 늘려,

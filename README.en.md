@@ -1,4 +1,4 @@
-[한국어](README.md#한국어) | English
+﻿[한국어](README.md#한국어) | English
 
 # Taskbar SysMon
 
@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.6.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.6.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.6a.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.6a.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -100,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
-  GPU visibility on/off, GPU index, language (Korean / English), run at Windows startup, shift Start/apps left on right placement
+  GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.
   Use `native\set-settings.ps1` to change them from the command line.
 
