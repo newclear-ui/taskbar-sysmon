@@ -119,10 +119,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.
-- Right-placement room making downloads `Taskbar.pdb` from the Microsoft symbol server on first run
-  (or after Windows Update) and caches it in `%LOCALAPPDATA%\TaskbarSysMon\symbols`.
-  (No user data is uploaded; if symbols cannot be resolved, the capsule is shown on the right only when space is available and otherwise falls back to the left.)
+- Right-placement room making uses the official Microsoft `Taskbar.pdb` symbol file.
+  See **About Taskbar.pdb** below for the download source, cache location, privacy details, and fallback behavior.
 - The capsule itself is click-through; Settings, About, and Exit are provided through the tray icon.
+
+## About Taskbar.pdb (Microsoft symbol file)
+
+- `Taskbar.pdb` is the **official Microsoft debug symbol (Program Database)** file for the Windows taskbar DLL (`C:\Windows\System32\taskbar.dll`). It is not executable code or a driver.
+- It is used only for right-placement room making: locating internal taskbar XAML elements (`TaskbarFrameRepeater`, `TaskbarHost`, etc.) so the Start/search/app list can be shifted left by the required amount.
+- On first run, or after a Windows Update changes `taskbar.dll`, the matching `Taskbar.pdb` is downloaded from the Microsoft public symbol server (`https://msdl.microsoft.com/download/symbols/...`) and cached at `%LOCALAPPDATA%\TaskbarSysMon\symbols\<GUID>\Taskbar.pdb` (about 7–8 MB).
+- The download request contains only the symbol name/GUID/age read from the local `taskbar.dll`. No user name, account path, PC name, usage history, or other telemetry is sent.
+- The symbol file is never executed as code; it is only read to resolve internal XAML element locations for the room-making margin adjustment.
+- If the download is blocked or the symbols cannot be resolved, **only the room-making feature is skipped.** The capsule still works: it appears on the right when there is enough free space, otherwise on the left. Deleting the cached file simply triggers a re-download when needed.
 
 ## License
 

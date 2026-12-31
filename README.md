@@ -121,10 +121,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   지원 환경은 [`service/README.md`](service/README.md)를 참고하세요.
 - PawnIO가 설치되어 있지 않으면 설치 프로그램/포터블에 포함된 공식 `PawnIO_setup.exe` 2.2.0을
   자동 실행합니다.
-- 오른쪽 배치의 공간 확보 기능은 작업표시줄 XAML 제어를 위해 첫 실행(또는 Windows 업데이트 후)
-  Microsoft 기호 서버에서 `Taskbar.pdb`를 내려받아 `%LOCALAPPDATA%\TaskbarSysMon\symbols`에 캐시합니다.
-  (사용자 데이터는 전송하지 않으며, 기호를 구하지 못하면 공간이 충분할 때만 오른쪽에 표시하고 부족하면 왼쪽으로 폴백합니다.)
+- 오른쪽 배치의 공간 확보에는 Microsoft 공식 `Taskbar.pdb` 기호 파일이 사용됩니다.
+  다운로드·저장 위치·개인정보 처리와 실패 시 동작은 아래 **Taskbar.pdb 안내**를 참고하세요.
 - 캡슐 자체는 클릭 통과이며, 설정·소개·종료는 트레이 아이콘에서 제공합니다.
+
+### Taskbar.pdb 안내 (Microsoft 기호 파일)
+
+- `Taskbar.pdb`는 Windows 작업표시줄 DLL(`C:\Windows\System32\taskbar.dll`)의 **Microsoft 공식 디버그 심볼(Program Database)** 파일이며, 실행 코드나 드라이버가 아닙니다.
+- 오른쪽 배치에서 시작·검색·앱 목록을 필요한 만큼 왼쪽으로 이동해 공간을 확보할 때, 작업표시줄 내부 XAML 요소(`TaskbarFrameRepeater`, `TaskbarHost` 등)의 클래스·함수 위치를 정확히 찾기 위해 사용합니다.
+- 첫 실행 또는 Windows 업데이트로 `taskbar.dll` 버전이 바뀌면 Microsoft 공개 기호 서버(`https://msdl.microsoft.com/download/symbols/...`)에서 해당 버전의 `Taskbar.pdb`만 내려받아 `%LOCALAPPDATA%\TaskbarSysMon\symbols\<GUID>\Taskbar.pdb`에 캐시합니다(파일 크기 약 7~8MB).
+- 다운로드 요청에는 로컬 `taskbar.dll`에서 읽은 심볼 이름/GUID/age만 포함됩니다. 사용자 이름, 계정 경로, PC 이름, 사용 기록 등은 전송하지 않으며 별도 텔레메트리도 없습니다.
+- 심볼 파일은 코드로 실행되지 않습니다. 이 파일로 하는 일은 Windows 작업표시줄 내부 XAML의 여백을 조정하는 공간 확보 기능뿐입니다.
+- 다운로드가 차단되거나 심볼을 찾지 못하면 **공간 확보 기능만 건너뜁니다.** 캡슐은 정상 동작하며, 오른쪽 공간이 충분하면 오른쪽, 부족하면 왼쪽에 표시됩니다. 캐시 파일을 삭제해도 다음에 필요할 때 다시 받습니다.
 
 ### License
 
@@ -255,10 +263,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.
-- Right-placement room making downloads `Taskbar.pdb` from the Microsoft symbol server on first run
-  (or after Windows Update) and caches it in `%LOCALAPPDATA%\TaskbarSysMon\symbols`.
-  (No user data is uploaded; if symbols cannot be resolved, the capsule is shown on the right only when space is available and otherwise falls back to the left.)
+- Right-placement room making uses the official Microsoft `Taskbar.pdb` symbol file.
+  See **About Taskbar.pdb** below for the download source, cache location, privacy details, and fallback behavior.
 - The capsule itself is click-through; Settings, About, and Exit are provided through the tray icon.
+
+### About Taskbar.pdb (Microsoft symbol file)
+
+- `Taskbar.pdb` is the **official Microsoft debug symbol (Program Database)** file for the Windows taskbar DLL (`C:\Windows\System32\taskbar.dll`). It is not executable code or a driver.
+- It is used only for right-placement room making: locating internal taskbar XAML elements (`TaskbarFrameRepeater`, `TaskbarHost`, etc.) so the Start/search/app list can be shifted left by the required amount.
+- On first run, or after a Windows Update changes `taskbar.dll`, the matching `Taskbar.pdb` is downloaded from the Microsoft public symbol server (`https://msdl.microsoft.com/download/symbols/...`) and cached at `%LOCALAPPDATA%\TaskbarSysMon\symbols\<GUID>\Taskbar.pdb` (about 7–8 MB).
+- The download request contains only the symbol name/GUID/age read from the local `taskbar.dll`. No user name, account path, PC name, usage history, or other telemetry is sent.
+- The symbol file is never executed as code; it is only read to resolve internal XAML element locations for the room-making margin adjustment.
+- If the download is blocked or the symbols cannot be resolved, **only the room-making feature is skipped.** The capsule still works: it appears on the right when there is enough free space, otherwise on the left. Deleting the cached file simply triggers a re-download when needed.
 
 ### License
 
