@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.4c.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.4c.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.5.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.5.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:

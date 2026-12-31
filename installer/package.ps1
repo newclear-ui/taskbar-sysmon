@@ -3,7 +3,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1 -SkipBuild
 param(
-    [string]$Version = '0.1.4c',
+    [string]$Version = '0.1.5',
     [string]$Configuration = 'Release',
     [switch]$SkipBuild,
     [string]$InnoSetupPath = ''

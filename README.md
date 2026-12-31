@@ -13,8 +13,8 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 
 | 파일 | 설명 |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.4c.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
-| `TaskbarSysMon-Portable-0.1.4c.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
+| `TaskbarSysMon-Setup-0.1.5.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
+| `TaskbarSysMon-Portable-0.1.5.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
 
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
 - GPU 센서는 설치된 제조사 그래픽 드라이버의 API를 사용합니다.
@@ -156,8 +156,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.4c.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.4c.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.5.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.5.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:

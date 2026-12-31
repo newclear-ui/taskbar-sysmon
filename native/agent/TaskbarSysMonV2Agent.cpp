@@ -883,7 +883,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.4c  ·  v2 네이티브", L"v0.1.4c  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.5  ·  v2 네이티브", L"v0.1.5  ·  v2 native"), SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
