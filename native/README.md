@@ -78,7 +78,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 - **설정 창** (`HKCU\Software\TaskbarSysMon`에 즉시 저장, 위젯이 1초 내 반영)
   - 배치: 왼쪽(날씨·위젯 옆) / 오른쪽(앱 아이콘·트레이 사이)
   - 줄 수: 2줄 / 1줄
-  - 표시 항목: 온도·사용률·클럭·전력·팬 (최소 1개)
+  - 표시 항목: 온도·사용률·클럭·전력·팬·메모리 (최소 1개)
+  - 메모리: CPU 행은 시스템 RAM 사용량, GPU 행은 GPU 메모리 사용량을 GB 단위로 표시
   - 우선순위: 목록 + ▲ 위로 / ▼ 아래로 (왼쪽→오른쪽 순서)
   - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
   - GPU 표시 on/off — CPU는 항상 표시, GPU 행은 설정에서 끌 수 있음 (`showGpu`)
@@ -108,14 +109,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 .\native\set-settings.ps1 -Lines 1             # 1 | 2
 .\native\set-settings.ps1 -ShowFan 0           # 항목 on/off (0/1)
 .\native\set-settings.ps1 -ShowGpu 0           # GPU 행 표시 on/off (CPU는 항상 표시)
+.\native\set-settings.ps1 -ShowMem 0           # 메모리 항목 표시 on/off
 .\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
 .\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
 .\native\set-settings.ps1 -GpuIndex 0
 .\native\set-settings.ps1 -Placement right -ShiftTaskbarLeft 1   # 오른쪽 배치 시 시작·앱 목록을 필요한 만큼 왼쪽으로
 ```
 
-기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan`,
-`showGpu=1`, `minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`, `shiftTaskbarLeft=1`.
+기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan,mem`,
+`showMem=1`, `showGpu=1`, `minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`, `shiftTaskbarLeft=1`.
 
 ## 로그
 
@@ -179,6 +181,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 ## 제한
 
+- Windows 10/11 x64를 지원합니다. Windows 10에서는 클래식 작업표시줄(앱 버튼·뉴스/관심사·트레이) 앵커를 사용하며 Windows 11 XAML 여백 조정은 사용하지 않습니다.
 - v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창.
   - CPU 센서(온도·전력)는 AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)를 네이티브로 지원합니다.
     팬 RPM은 Nuvoton NCT679x Super I/O에서만 읽으며, 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을

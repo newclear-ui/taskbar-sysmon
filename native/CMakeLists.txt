@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TaskbarSysMonV2 VERSION 0.1.2 LANGUAGES CXX RC)
+project(TaskbarSysMonV2 VERSION 0.1.4 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,7 +26,7 @@ if(_cppwinrt_dirs)
     target_include_directories(TaskbarSysMonV2Widget PRIVATE "${_cppwinrt_dir}")
 endif()
 target_link_libraries(TaskbarSysMonV2Widget PRIVATE
-    gdiplus pdh ole32 oleaut32 uiautomationcore dxgi user32 gdi32 shell32 advapi32
+    gdiplus pdh ole32 oleaut32 oleacc uiautomationcore dxgi user32 gdi32 shell32 advapi32
     windowsapp runtimeobject dbghelp urlmon)
 
 # Per-user supervisor + tray icon / Settings / About UI.

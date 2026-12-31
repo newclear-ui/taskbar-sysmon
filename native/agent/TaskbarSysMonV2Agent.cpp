@@ -70,6 +70,7 @@ const int IDC_SET_STATUS = 2018;
 const int IDC_SET_SHIFTLEFT = 2022;
 const int IDC_SET_LANGUAGE = 2023;
 const int IDC_SET_SHOWGPU = 2024;
+const int IDC_SET_MEM = 2025;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
 
@@ -318,10 +319,10 @@ DWORD WINAPI SupervisorThreadProc(LPVOID) {
 struct UiConfig {
     std::wstring placement = L"left";
     int lines = 2;
-    bool show[5] = {true, true, true, true, true}; // temp, load, clock, power, fan
+    bool show[6] = {true, true, true, true, true, true}; // temp, load, clock, power, fan, mem
     bool showGpu = true;
     int gpuIndex = 0;
-    std::wstring itemOrder = L"temp,load,clock,power,fan";
+    std::wstring itemOrder = L"temp,load,clock,power,fan,mem";
     int minVisible = 2;
     int rotateSeconds = 2;
     bool shiftTaskbarLeft = true;
@@ -361,8 +362,8 @@ bool RegSetInt(HKEY key, const wchar_t* name, DWORD value) {
     return RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value)) == ERROR_SUCCESS;
 }
 
-const int kMetricCount = 5;
-const wchar_t* kMetricKeys[kMetricCount] = {L"temp", L"load", L"clock", L"power", L"fan"};
+const int kMetricCount = 6;
+const wchar_t* kMetricKeys[kMetricCount] = {L"temp", L"load", L"clock", L"power", L"fan", L"mem"};
 const wchar_t* MetricLabel(int idx) {
     switch (idx) {
         case 0: return T(L"온도 (°C)", L"Temp (°C)");
@@ -370,6 +371,7 @@ const wchar_t* MetricLabel(int idx) {
         case 2: return T(L"클럭 (GHz)", L"Clock (GHz)");
         case 3: return T(L"전력 (W)", L"Power (W)");
         case 4: return T(L"팬 (RPM/%)", L"Fan (RPM/%)");
+        case 5: return T(L"메모리 (RAM/VRAM)", L"Memory (RAM/VRAM)");
     }
     return L"";
 }
@@ -385,12 +387,13 @@ void LoadUiConfig(UiConfig& c) {
         c.show[2] = RegGetInt(key, L"showClock", 1) != 0;
         c.show[3] = RegGetInt(key, L"showPower", 1) != 0;
         c.show[4] = RegGetInt(key, L"showFan", 1) != 0;
+        c.show[5] = RegGetInt(key, L"showMem", 1) != 0;
         c.showGpu = RegGetInt(key, L"showGpu", 1) != 0;
         DWORD gi = RegGetInt(key, L"gpuIndex", 0);
         c.gpuIndex = static_cast<int>(gi > 15 ? 15 : gi);
-        c.itemOrder = RegGetStr(key, L"itemOrder", L"temp,load,clock,power,fan");
+        c.itemOrder = RegGetStr(key, L"itemOrder", L"temp,load,clock,power,fan,mem");
         DWORD mv = RegGetInt(key, L"minVisible", 2);
-        c.minVisible = (mv < 1 || mv > 5) ? 2 : static_cast<int>(mv);
+        c.minVisible = (mv < 1 || mv > 6) ? 2 : static_cast<int>(mv);
         DWORD rs = RegGetInt(key, L"rotateSeconds", 2);
         c.rotateSeconds = (rs < 1 || rs > 10) ? 2 : static_cast<int>(rs);
         c.shiftTaskbarLeft = RegGetInt(key, L"shiftTaskbarLeft", 1) != 0;
@@ -398,8 +401,8 @@ void LoadUiConfig(UiConfig& c) {
         RegCloseKey(key);
     }
     if (c.placement != L"left" && c.placement != L"right") c.placement = L"left";
-    if (!(c.show[0] || c.show[1] || c.show[2] || c.show[3] || c.show[4])) c.show[0] = true;
-    if (c.itemOrder.empty()) c.itemOrder = L"temp,load,clock,power,fan";
+    if (!(c.show[0] || c.show[1] || c.show[2] || c.show[3] || c.show[4] || c.show[5])) c.show[0] = true;
+    if (c.itemOrder.empty()) c.itemOrder = L"temp,load,clock,power,fan,mem";
     if (c.language != L"en" && c.language != L"EN") c.language = L"ko"; else c.language = L"en";
 }
 
@@ -416,9 +419,10 @@ bool SaveUiConfig(const UiConfig& c) {
     ok &= RegSetInt(key, L"showClock", c.show[2] ? 1u : 0u);
     ok &= RegSetInt(key, L"showPower", c.show[3] ? 1u : 0u);
     ok &= RegSetInt(key, L"showFan", c.show[4] ? 1u : 0u);
+    ok &= RegSetInt(key, L"showMem", c.show[5] ? 1u : 0u);
     ok &= RegSetInt(key, L"showGpu", c.showGpu ? 1u : 0u);
     ok &= RegSetInt(key, L"gpuIndex", static_cast<DWORD>(c.gpuIndex < 0 ? 0 : c.gpuIndex));
-    ok &= RegSetStr(key, L"itemOrder", c.itemOrder.empty() ? L"temp,load,clock,power,fan" : c.itemOrder);
+    ok &= RegSetStr(key, L"itemOrder", c.itemOrder.empty() ? L"temp,load,clock,power,fan,mem" : c.itemOrder);
     ok &= RegSetInt(key, L"minVisible", static_cast<DWORD>(c.minVisible));
     ok &= RegSetInt(key, L"rotateSeconds", static_cast<DWORD>(c.rotateSeconds));
     ok &= RegSetInt(key, L"shiftTaskbarLeft", c.shiftTaskbarLeft ? 1u : 0u);
@@ -570,17 +574,18 @@ std::vector<int> GetOrderList(HWND dlg) {
     return out;
 }
 
-bool ReadCheckboxes(HWND dlg, bool show[5]) {
+bool ReadCheckboxes(HWND dlg, bool show[6]) {
     show[0] = IsDlgButtonChecked(dlg, IDC_SET_TEMP) == BST_CHECKED;
     show[1] = IsDlgButtonChecked(dlg, IDC_SET_LOAD) == BST_CHECKED;
     show[2] = IsDlgButtonChecked(dlg, IDC_SET_CLOCK) == BST_CHECKED;
     show[3] = IsDlgButtonChecked(dlg, IDC_SET_POWER) == BST_CHECKED;
     show[4] = IsDlgButtonChecked(dlg, IDC_SET_FAN) == BST_CHECKED;
-    return show[0] || show[1] || show[2] || show[3] || show[4];
+    show[5] = IsDlgButtonChecked(dlg, IDC_SET_MEM) == BST_CHECKED;
+    return show[0] || show[1] || show[2] || show[3] || show[4] || show[5];
 }
 
 void SyncListWithCheckboxes(HWND dlg) {
-    bool show[5] = {};
+    bool show[6] = {};
     ReadCheckboxes(dlg, show);
     std::vector<int> cur = GetOrderList(dlg);
     std::vector<int> next;
@@ -699,6 +704,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(2), BS_AUTOCHECKBOX | WS_TABSTOP, 222, 100, 92, 20, IDC_SET_CLOCK, f);
             MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(3), BS_AUTOCHECKBOX | WS_TABSTOP, 320, 100, 86, 20, IDC_SET_POWER, f);
             MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(4), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 124, 110, 20, IDC_SET_FAN, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", MetricLabel(5), BS_AUTOCHECKBOX | WS_TABSTOP, 150, 124, 240, 20, IDC_SET_MEM, f);
             MakeCtrl(hwnd, 0, L"STATIC", T(L"우선순위 (왼쪽 → 오른쪽)", L"Priority (left → right)"), SS_LEFT, 28, 150,
                      240, 18, 0, f);
             HWND lb = MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"LISTBOX", L"",
@@ -722,7 +728,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             MakeCtrl(hwnd, 0, L"STATIC", T(L"최소 고정 열:", L"Min fixed columns:"), SS_LEFT, 28, 330, 100, 18, 0, f);
             HWND mv = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 132, 325, 56, 200,
                                IDC_SET_MINVIS, f);
-            for (int i = 1; i <= 5; ++i) {
+            for (int i = 1; i <= 6; ++i) {
                 wchar_t b[8];
                 swprintf_s(b, L"%d", i);
                 SendMessageW(mv, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
@@ -777,6 +783,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             CheckDlgButton(hwnd, IDC_SET_CLOCK, c.show[2] ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(hwnd, IDC_SET_POWER, c.show[3] ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(hwnd, IDC_SET_FAN, c.show[4] ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(hwnd, IDC_SET_MEM, c.show[5] ? BST_CHECKED : BST_UNCHECKED);
             FillOrderList(hwnd, BuildOrderFromConfig(c));
             SendDlgItemMessageW(hwnd, IDC_SET_MINVIS, CB_SETCURSEL, c.minVisible - 1, 0);
             SendDlgItemMessageW(hwnd, IDC_SET_ROTATE, CB_SETCURSEL, c.rotateSeconds - 1, 0);
@@ -806,7 +813,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 MoveOrderSelection(hwnd, -1);
             } else if (id == IDC_SET_DOWN) {
                 MoveOrderSelection(hwnd, +1);
-            } else if (id >= IDC_SET_TEMP && id <= IDC_SET_FAN && code == BN_CLICKED) {
+            } else if (((id >= IDC_SET_TEMP && id <= IDC_SET_FAN) || id == IDC_SET_MEM) && code == BN_CLICKED) {
                 SyncListWithCheckboxes(hwnd);
             } else if (id == IDC_SET_SHOWGPU && code == BN_CLICKED) {
                 EnableWindow(GetDlgItem(hwnd, IDC_SET_GPU),
@@ -850,7 +857,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.3  ·  v2 네이티브", L"v0.1.3  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.4  ·  v2 네이티브", L"v0.1.4  ·  v2 native"), SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"

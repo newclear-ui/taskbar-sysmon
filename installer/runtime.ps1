@@ -232,7 +232,7 @@ function Seed-Settings {
     } catch {}
     $strDefaults = [ordered]@{
         placement = 'left'
-        itemOrder = 'temp,load,clock,power,fan'
+        itemOrder = 'temp,load,clock,power,fan,mem'
         language = $lang
     }
     $intDefaults = [ordered]@{
@@ -242,6 +242,7 @@ function Seed-Settings {
         showClock = 1
         showPower = 1
         showFan = 1
+        showMem = 1
         showGpu = 1
         gpuIndex = 0
         minVisible = 2

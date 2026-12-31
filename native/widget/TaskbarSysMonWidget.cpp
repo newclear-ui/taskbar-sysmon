@@ -24,6 +24,7 @@
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <dxgi.h>
+#include <oleacc.h>
 #include <uiautomationclient.h>
 #include <tlhelp32.h>
 #include "TaskbarXaml.h"
@@ -87,6 +88,9 @@ void V2Log(const wchar_t* fmt, ...) {
 // ============================================================================
 // Settings
 // ============================================================================
+const int kMetricCount = 6;          // temp, load, clock, power, fan, mem
+const int kRotateColumn = kMetricCount; // sentinel column for the rotating cell
+
 struct Settings {
     std::wstring placement = L"left";
     int lines = 2;
@@ -95,9 +99,10 @@ struct Settings {
     bool showClock = true;
     bool showPower = true;
     bool showFan = true;
+    bool showMem = true;
     bool showGpu = true;
     int gpuIndex = 0;
-    std::wstring itemOrder = L"temp,load,clock,power,fan";
+    std::wstring itemOrder = L"temp,load,clock,power,fan,mem";
     int minVisible = 2;
     int rotateSeconds = 2;
     bool shiftTaskbarLeft = true; // right placement: left-align taskbar (Start/apps) to free the right slot
@@ -111,6 +116,7 @@ struct Config {
     bool showClock = true;
     bool showPower = true;
     bool showFan = true;
+    bool showMem = true;
     bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder;
@@ -163,13 +169,14 @@ void LoadSettings() {
     s.showClock = readInt(L"showClock", 1) != 0;
     s.showPower = readInt(L"showPower", 1) != 0;
     s.showFan = readInt(L"showFan", 1) != 0;
-    if (!(s.showTemp || s.showLoad || s.showClock || s.showPower || s.showFan)) s.showTemp = true;
+    s.showMem = readInt(L"showMem", 1) != 0;
+    if (!(s.showTemp || s.showLoad || s.showClock || s.showPower || s.showFan || s.showMem)) s.showTemp = true;
     s.showGpu = readInt(L"showGpu", 1) != 0;
     s.gpuIndex = std::max(0, readInt(L"gpuIndex", 0));
-    s.itemOrder = readStr(L"itemOrder", L"temp,load,clock,power,fan");
-    if (s.itemOrder.empty()) s.itemOrder = L"temp,load,clock,power,fan";
+    s.itemOrder = readStr(L"itemOrder", L"temp,load,clock,power,fan,mem");
+    if (s.itemOrder.empty()) s.itemOrder = L"temp,load,clock,power,fan,mem";
     int mv = readInt(L"minVisible", 2);
-    s.minVisible = (mv <= 0) ? 2 : std::clamp(mv, 1, 5);
+    s.minVisible = (mv <= 0) ? 2 : std::clamp(mv, 1, kMetricCount);
     int rs = readInt(L"rotateSeconds", 2);
     s.rotateSeconds = (rs <= 0) ? 2 : std::clamp(rs, 1, 10);
     s.shiftTaskbarLeft = readInt(L"shiftTaskbarLeft", 1) != 0;
@@ -180,12 +187,13 @@ void LoadSettings() {
 
 std::vector<int> BuildOrder(const Config& cfg) {
     struct Entry { const wchar_t* name; int idx; bool enabled; };
-    const Entry all[5] = {
+    const Entry all[kMetricCount] = {
         {L"temp", 0, cfg.showTemp},
         {L"load", 1, cfg.showLoad},
         {L"clock", 2, cfg.showClock},
         {L"power", 3, cfg.showPower},
         {L"fan", 4, cfg.showFan},
+        {L"mem", 5, cfg.showMem},
     };
     std::vector<int> order;
     auto addToken = [&](const std::wstring& tok) {
@@ -236,6 +244,8 @@ struct DeviceMetrics {
     bool hasFan = false;
     double fan = 0.0;
     bool fanIsPercent = false;
+    bool hasMem = false;
+    double memGB = 0.0;
 };
 
 // ============================================================================
@@ -251,10 +261,10 @@ struct RenderData {
     int gpuSelected = 0;
     double scale = 1.0;
     bool lightTaskbar = false;
-    std::vector<int> cols; // display columns: 0..4 = metric, 5 = rotating lower-priority cell
+    std::vector<int> cols; // display columns: 0..5 = metric, kRotateColumn = rotating lower-priority cell
     int rotateMetric = 0;
     int rotateWidth = 60;
-    int colW[5] = {38, 30, 52, 40, 36}; // temp, load, clock, power, fan (logical px)
+    int colW[kMetricCount] = {38, 30, 52, 40, 36, 56}; // temp, load, clock, power, fan, mem (logical px)
 };
 
 // The fan metric is hidden per device when that device exposes no fan sensor:
@@ -354,7 +364,13 @@ std::wstring FmtClock(double ghz) {
     return b;
 }
 
-void BuildCells(const DeviceMetrics& m, Cell out[5]) {
+std::wstring FmtMem(double gb) {
+    wchar_t b[32];
+    swprintf(b, 32, L"%.1f", gb);
+    return b;
+}
+
+void BuildCells(const DeviceMetrics& m, Cell out[kMetricCount]) {
     if (m.hasTemp && m.temp > -40.0 && m.temp < 200.0) {
         out[0] = {FmtInt(m.temp), L"°C", TempLevel(m), false};
     } else {
@@ -380,13 +396,18 @@ void BuildCells(const DeviceMetrics& m, Cell out[5]) {
     } else {
         out[4] = {L"—", L"", Level::Neutral, true};
     }
+    if (m.hasMem && m.memGB >= 0.0) {
+        out[5] = {FmtMem(m.memGB), L"GB", Level::Neutral, false};
+    } else {
+        out[5] = {L"—", L"", Level::Neutral, true};
+    }
 }
 
 struct Layout {
     int pw = 0, ph = 0;
     int logicalW = 0, logicalH = 0;
     bool twoLine = true;
-    std::vector<int> cols; // 0..4 metric, 5 rotating cell
+    std::vector<int> cols; // 0..5 metric, kRotateColumn rotating cell
     std::vector<int> colW; // logical column widths (2-line)
     int rotMetric = 0;
     struct Seg { float x = 0, w = 0; };
@@ -523,7 +544,7 @@ private:
     bool presented_ = false;
     std::wstring drawnSig_;
 
-    Cell cellsCpu_[5], cellsGpu_[5];
+    Cell cellsCpu_[kMetricCount], cellsGpu_[kMetricCount];
     std::wstring labelCpu_ = L"CPU", labelGpu_ = L"GPU";
     Layout layout_;
     std::wstring sig_;
@@ -570,7 +591,7 @@ private:
         lo.twoLine = (d.cfg.lines != 1);
         lo.cols = d.cols;
         if (lo.cols.empty()) lo.cols.push_back(0);
-        lo.rotMetric = std::clamp(d.rotateMetric, 0, 4);
+        lo.rotMetric = std::clamp(d.rotateMetric, 0, kMetricCount - 1);
 
         double s = d.scale > 0.25 ? d.scale : 1.0;
 
@@ -580,7 +601,7 @@ private:
             lo.colW.clear();
             for (size_t i = 0; i < lo.cols.size(); ++i) {
                 int ci = lo.cols[i];
-                int cw = (ci < 5) ? d.colW[ci] : d.rotateWidth;
+                int cw = (ci < kMetricCount) ? d.colW[ci] : d.rotateWidth;
                 lo.colW.push_back(cw);
                 w += cw;
                 if (i + 1 < lo.cols.size()) w += kGap2;
@@ -596,14 +617,15 @@ private:
             g.SetTextRenderingHint(TextRenderingHintAntiAlias);
             FontFamily fam(L"Segoe UI");
             const float fTemp = 16.0f * (float)s, fLoad = 14.5f * (float)s, fClock = 13.0f * (float)s,
-                        fPower = 13.5f * (float)s, fFan = 12.5f * (float)s, fUnit = 8.0f * (float)s,
-                        fLabel = 9.0f * (float)s;
-            Font numFonts[5] = {
+                        fPower = 13.5f * (float)s, fFan = 12.5f * (float)s, fMem = 13.5f * (float)s,
+                        fUnit = 8.0f * (float)s, fLabel = 9.0f * (float)s;
+            Font numFonts[kMetricCount] = {
                 Font(&fam, fTemp, FontStyleBold, UnitPixel),
                 Font(&fam, fLoad, FontStyleBold, UnitPixel),
                 Font(&fam, fClock, FontStyleBold, UnitPixel),
                 Font(&fam, fPower, FontStyleBold, UnitPixel),
-                Font(&fam, fFan, FontStyleBold, UnitPixel)
+                Font(&fam, fFan, FontStyleBold, UnitPixel),
+                Font(&fam, fMem, FontStyleBold, UnitPixel)
             };
             Font unitFont(&fam, fUnit, FontStyleBold, UnitPixel);
             Font labelFont(&fam, fLabel, FontStyleBold, UnitPixel);
@@ -621,14 +643,14 @@ private:
                 float cur = startX + lw;
                 for (size_t i = 0; i < lo.cols.size(); ++i) {
                     int ci = lo.cols[i];
-                    int cellIdx = (ci < 5) ? ci : lo.rotMetric;
+                    int cellIdx = (ci < kMetricCount) ? ci : lo.rotMetric;
                     if (!RowMetricAvailable(d, isCpu, cellIdx)) {
                         segs.push_back({cur, 0.0f});
                         continue;
                     }
                     const Cell& c = cells[cellIdx];
                     float w;
-                    if (ci < 5) {
+                    if (ci < kMetricCount) {
                         w = MeasureW(g, c.num, numFonts[ci]);
                         if (!c.unit.empty()) w += unitGap + MeasureW(g, c.unit, unitFont);
                     } else {
@@ -665,15 +687,15 @@ private:
             sg += c.missing ? L'1' : L'0';
         };
         sg += labelCpu_; sg += L'/'; sg += labelGpu_; sg += L'#';
-        for (int i = 0; i < 5; ++i) addCell(cellsCpu_[i]);
+        for (int i = 0; i < kMetricCount; ++i) addCell(cellsCpu_[i]);
         sg += L'#';
-        for (int i = 0; i < 5; ++i) addCell(cellsGpu_[i]);
-        wchar_t tail[192];
+        for (int i = 0; i < kMetricCount; ++i) addCell(cellsGpu_[i]);
+        wchar_t tail[224];
         std::wstring colSig;
         for (int ci : lo.cols) { colSig += std::to_wstring(ci); colSig += L','; }
-        swprintf(tail, 192, L"#%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
+        swprintf(tail, 224, L"#%d.%d.%d.%d.%d.%d.%d.%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
                  d.cfg.lines, d.cfg.showTemp ? 1 : 0, d.cfg.showLoad ? 1 : 0, d.cfg.showClock ? 1 : 0,
-                 d.cfg.showPower ? 1 : 0, d.cfg.showFan ? 1 : 0, d.gpuCount > 1 ? 1 : 0,
+                 d.cfg.showPower ? 1 : 0, d.cfg.showFan ? 1 : 0, d.cfg.showMem ? 1 : 0, d.gpuCount > 1 ? 1 : 0,
                  static_cast<int>(std::lround(s * 1000.0)), lo.pw, lo.ph, static_cast<int>(lo.cols.size()),
                  d.gpuSelected, lo.rotMetric, d.rotateWidth, d.lightTaskbar ? 1 : 0, d.gpu.present ? 1 : 0);
         sg += tail;
@@ -728,11 +750,12 @@ private:
             Font fClock(&fam, 13.5f * s, FontStyleBold, UnitPixel);
             Font fPower(&fam, 14.5f * s, FontStyleBold, UnitPixel);
             Font fFan(&fam, 13.5f * s, FontStyleBold, UnitPixel);
+            Font fMem(&fam, 13.5f * s, FontStyleBold, UnitPixel);
             Font fUnit(&fam, 9.0f * s, FontStyleBold, UnitPixel);
             Font fTempUnit(&fam, 9.5f * s, FontStyleBold, UnitPixel);
             Font fLabel(&fam, 9.5f * s, FontStyleBold, UnitPixel);
-            Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
-            Font* unitFonts[5] = {&fTempUnit, &fUnit, &fUnit, &fUnit, &fUnit};
+            Font* numFonts[kMetricCount] = {&fTemp, &fLoad, &fClock, &fPower, &fFan, &fMem};
+            Font* unitFonts[kMetricCount] = {&fTempUnit, &fUnit, &fUnit, &fUnit, &fUnit, &fUnit};
             const float unitGap = 1.6f * s;
 
             const bool showGpu = d.gpu.present;
@@ -755,7 +778,7 @@ private:
                 float cx = (kPadL2 + kLabelW + kGap2) * s;
                 for (size_t i = 0; i < layout_.cols.size(); ++i) {
                     int ci = layout_.cols[i];
-                    int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    int cellIdx = (ci < kMetricCount) ? ci : layout_.rotMetric;
                     float cw = layout_.colW[i] * s;
                     if (RowMetricAvailable(d, isCpu, cellIdx)) {
                         DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, pal);
@@ -769,9 +792,10 @@ private:
             Font fClock(&fam, 13.0f * s, FontStyleBold, UnitPixel);
             Font fPower(&fam, 13.5f * s, FontStyleBold, UnitPixel);
             Font fFan(&fam, 12.5f * s, FontStyleBold, UnitPixel);
+            Font fMem(&fam, 13.0f * s, FontStyleBold, UnitPixel);
             Font fUnit(&fam, 8.0f * s, FontStyleBold, UnitPixel);
             Font fLabel(&fam, 9.0f * s, FontStyleBold, UnitPixel);
-            Font* numFonts[5] = {&fTemp, &fLoad, &fClock, &fPower, &fFan};
+            Font* numFonts[kMetricCount] = {&fTemp, &fLoad, &fClock, &fPower, &fFan, &fMem};
             const float unitGap = 1.4f * s;
             const float centerY = 16.0f * s;
             const float baseline = centerY + 5.6f * s;
@@ -789,7 +813,7 @@ private:
                 }
                 for (size_t i = 0; i < layout_.cols.size() && i + 1 < segs.size(); ++i) {
                     int ci = layout_.cols[i];
-                    int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    int cellIdx = (ci < kMetricCount) ? ci : layout_.rotMetric;
                     if (!RowMetricAvailable(d, isCpu, cellIdx)) continue;
                     DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, pal);
                 }
@@ -819,6 +843,7 @@ namespace sensors {
 typedef int nvmlReturn_t;
 typedef void* nvmlDevice_t;
 struct nvmlUtilization_t { unsigned int gpu; unsigned int memory; };
+struct nvmlMemory_t { unsigned long long total; unsigned long long free; unsigned long long used; };
 const int NVML_SUCCESS = 0;
 const int NVML_TEMPERATURE_GPU = 0;
 const int NVML_CLOCK_GRAPHICS = 0;
@@ -836,6 +861,7 @@ struct NvmlApi {
     nvmlReturn_t (*getUUID)(nvmlDevice_t, char*, unsigned int) = nullptr;
     nvmlReturn_t (*getTemperature)(nvmlDevice_t, int, unsigned int*) = nullptr;
     nvmlReturn_t (*getUtilization)(nvmlDevice_t, nvmlUtilization_t*) = nullptr;
+    nvmlReturn_t (*getMemoryInfo)(nvmlDevice_t, nvmlMemory_t*) = nullptr;
     nvmlReturn_t (*getClockInfo)(nvmlDevice_t, int, unsigned int*) = nullptr;
     nvmlReturn_t (*getPowerUsage)(nvmlDevice_t, unsigned int*) = nullptr;
     nvmlReturn_t (*getEnforcedPowerLimit)(nvmlDevice_t, unsigned int*) = nullptr;
@@ -863,6 +889,7 @@ struct NvmlApi {
         Resolve("nvmlDeviceGetUUID", getUUID);
         all &= Resolve("nvmlDeviceGetTemperature", getTemperature);
         all &= Resolve("nvmlDeviceGetUtilizationRates", getUtilization);
+        Resolve("nvmlDeviceGetMemoryInfo", getMemoryInfo);
         all &= Resolve("nvmlDeviceGetClockInfo", getClockInfo);
         all &= Resolve("nvmlDeviceGetPowerUsage", getPowerUsage);
         Resolve("nvmlDeviceGetEnforcedPowerLimit", getEnforcedPowerLimit);
@@ -985,6 +1012,106 @@ private:
     bool initialized_ = false;
 };
 
+// GPU dedicated/shared memory usage from Windows' GPU Adapter Memory counters.
+// Dedicated Usage is VRAM; Shared Usage covers UMA/iGPU memory. Used when the
+// vendor API path (NVIDIA NVML) does not provide memory usage.
+class GpuMemoryPdh {
+public:
+    ~GpuMemoryPdh() { Unload(); }
+
+    void Unload() {
+        if (query_) {
+            PdhCloseQuery(query_);
+            query_ = nullptr;
+        }
+        dedicated_ = nullptr;
+        shared_ = nullptr;
+        initialized_ = false;
+    }
+
+    bool Poll(uint64_t luidKey, double* outGB) {
+        if (!Ensure()) return false;
+        if (PdhCollectQueryData(query_) != ERROR_SUCCESS) return false;
+        double bytes = 0.0;
+        bool any = false;
+        double v = 0.0;
+        if (dedicated_ && ReadCounter(dedicated_, luidKey, &v)) {
+            bytes += v;
+            any = true;
+        }
+        if (shared_ && ReadCounter(shared_, luidKey, &v)) {
+            bytes += v;
+            any = true;
+        }
+        if (!any) return false;
+        if (outGB) *outGB = bytes / (1024.0 * 1024.0 * 1024.0);
+        return true;
+    }
+
+private:
+    static bool ReadCounter(PDH_HCOUNTER counter, uint64_t luidKey, double* outBytes) {
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            DWORD size = 0;
+            DWORD count = 0;
+            PDH_STATUS st = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, nullptr);
+            if (st != static_cast<PDH_STATUS>(PDH_MORE_DATA) || size == 0 || count == 0) return false;
+            std::vector<BYTE> buf(size);
+            PDH_FMT_COUNTERVALUE_ITEM_W* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+            st = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, items);
+            if (st == static_cast<PDH_STATUS>(PDH_MORE_DATA)) continue;
+            if (st != ERROR_SUCCESS) return false;
+            double sum = 0.0;
+            bool found = false;
+            for (DWORD i = 0; i < count; ++i) {
+                PDH_FMT_COUNTERVALUE& fv = items[i].FmtValue;
+                if (fv.CStatus != PDH_CSTATUS_VALID_DATA && fv.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                const wchar_t* name = items[i].szName;
+                if (!name) continue;
+                const wchar_t* p = wcsstr(name, L"luid_0x");
+                if (!p) continue;
+                unsigned int hi = 0, lo = 0;
+                if (swscanf_s(p, L"luid_0x%x_0x%x", &hi, &lo) != 2) continue;
+                uint64_t key = (static_cast<uint64_t>(hi) << 32) | static_cast<uint64_t>(lo);
+                if (key != luidKey) continue;
+                double v = fv.doubleValue;
+                if (!std::isfinite(v) || v < 0.0) continue;
+                sum += v;
+                found = true;
+            }
+            if (!found) return false;
+            if (outBytes) *outBytes = sum;
+            return true;
+        }
+        return false;
+    }
+
+    bool Ensure() {
+        if (initialized_) return query_ != nullptr;
+        initialized_ = true;
+        if (PdhOpenQueryW(nullptr, 0, &query_) != ERROR_SUCCESS) {
+            query_ = nullptr;
+            return false;
+        }
+        if (PdhAddEnglishCounterW(query_, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &dedicated_) != ERROR_SUCCESS) {
+            dedicated_ = nullptr;
+        }
+        if (PdhAddEnglishCounterW(query_, L"\\GPU Adapter Memory(*)\\Shared Usage", 0, &shared_) != ERROR_SUCCESS) {
+            shared_ = nullptr;
+        }
+        if (!dedicated_ && !shared_) {
+            PdhCloseQuery(query_);
+            query_ = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    PDH_HQUERY query_ = nullptr;
+    PDH_HCOUNTER dedicated_ = nullptr;
+    PDH_HCOUNTER shared_ = nullptr;
+    bool initialized_ = false;
+};
+
 struct ProcPowerInfo {
     ULONG Number;
     ULONG MaxMhz;
@@ -1035,6 +1162,7 @@ private:
         gpuvendor::AmdBackend amd;
         gpuvendor::IntelBackend intel;
         sensors::GpuUsagePdh gpuUsage;
+        sensors::GpuMemoryPdh gpuMemory;
         std::vector<GpuSummary> gpus;
         std::vector<sensors::nvmlDevice_t> handles;
         std::vector<int> amdIndices;
@@ -1050,6 +1178,7 @@ private:
             amd.Shutdown();
             intel.Shutdown();
             gpuUsage.Unload();
+            gpuMemory.Unload();
         }
 
         void ReleaseCoreTemp() {
@@ -1158,6 +1287,17 @@ private:
                 }
                 prevIdle = i; prevKernel = k; prevUser = u;
                 haveSysTimes = true;
+            }
+
+            MEMORYSTATUSEX ms{};
+            ms.dwLength = sizeof(ms);
+            if (GlobalMemoryStatusEx(&ms) && ms.ullTotalPhys > 0) {
+                unsigned long long used = ms.ullTotalPhys > ms.ullAvailPhys ? ms.ullTotalPhys - ms.ullAvailPhys : 0;
+                cpu.hasMem = true;
+                cpu.memGB = static_cast<double>(used) / (1024.0 * 1024.0 * 1024.0);
+            } else {
+                cpu.hasMem = false;
+                cpu.memGB = 0.0;
             }
 
             UpdateCoreTemp();
@@ -1471,11 +1611,17 @@ private:
                             gpu.hasLoad = true;
                             gpu.load = pdhLoad;
                         }
+                        double memGB = 0.0;
+                        if (gpuMemory.Poll(adapterLuidKeys[selected], &memGB)) {
+                            gpu.hasMem = true;
+                            gpu.memGB = memGB;
+                        }
                     }
-                    if (gpu.hasLoad && !gpuMetricsLogged) {
+                    if (!gpuMetricsLogged && (gpu.hasLoad || gpu.hasMem)) {
                         gpuMetricsLogged = true;
-                        V2Log(L"GPU metrics selected idx=%d name=%ls (PDH fallback) load=%.1f",
-                              selected, gpu.name.c_str(), gpu.load);
+                        V2Log(L"GPU metrics selected idx=%d name=%ls (PDH fallback) load=%d %.1f mem=%d %.2f",
+                              selected, gpu.name.c_str(), gpu.hasLoad ? 1 : 0, gpu.load,
+                              gpu.hasMem ? 1 : 0, gpu.memGB);
                     }
                     return;
                 }
@@ -1514,12 +1660,22 @@ private:
                         gpu.load = pdhLoad;
                     }
                 }
-                if (!gpuMetricsLogged && (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan)) {
+                if (!gpu.hasMem && static_cast<size_t>(selected) < adapterLuidKeys.size() &&
+                    adapterLuidKeys[selected] != 0) {
+                    double memGB = 0.0;
+                    if (gpuMemory.Poll(adapterLuidKeys[selected], &memGB)) {
+                        gpu.hasMem = true;
+                        gpu.memGB = memGB;
+                    }
+                }
+                if (!gpuMetricsLogged &&
+                    (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan || gpu.hasMem)) {
                     gpuMetricsLogged = true;
-                    V2Log(L"GPU metrics selected idx=%d name=%ls temp=%d %.1f load=%d %.1f clock=%d %.3f power=%d %.1f fan=%d %.1f pct=%d",
+                    V2Log(L"GPU metrics selected idx=%d name=%ls temp=%d %.1f load=%d %.1f clock=%d %.3f power=%d %.1f fan=%d %.1f pct=%d mem=%d %.2f",
                           selected, gpu.name.c_str(), gpu.hasTemp ? 1 : 0, gpu.temp, gpu.hasLoad ? 1 : 0,
                           gpu.load, gpu.hasClock ? 1 : 0, gpu.clockGHz, gpu.hasPower ? 1 : 0, gpu.power,
-                          gpu.hasFan ? 1 : 0, gpu.fan, gpu.fanIsPercent ? 1 : 0);
+                          gpu.hasFan ? 1 : 0, gpu.fan, gpu.fanIsPercent ? 1 : 0,
+                          gpu.hasMem ? 1 : 0, gpu.memGB);
                 }
                 return;
             }
@@ -1563,6 +1719,14 @@ private:
                 gpu.tempLimit = th;
                 gpu.tempLimitKnown = true;
             }
+            if (nvml.getMemoryInfo) {
+                sensors::nvmlMemory_t mi{};
+                if (nvml.getMemoryInfo(h, &mi) == sensors::NVML_SUCCESS && mi.total > 0) {
+                    unsigned long long used = mi.used <= mi.total ? mi.used : mi.total;
+                    gpu.hasMem = true;
+                    gpu.memGB = static_cast<double>(used) / (1024.0 * 1024.0 * 1024.0);
+                }
+            }
         }
     };
     Impl* m_;
@@ -1584,6 +1748,8 @@ struct TaskbarAnchor {
     bool hasWidgets = false;
     bool hasAppIcons = false;
     LONG appIconsRight = 0; // actual rightmost taskbar app button (UIA), covers XAML icon group
+    bool hasRightBound = false; // Windows 10: DynamicContent2 (news/interests) left edge
+    LONG rightBound = 0;
     double dpiScale = 1.0;
 };
 
@@ -1794,6 +1960,118 @@ double QueryDpiScale(HWND hwnd) {
     return 1.0;
 }
 
+struct OsVersionInfoWx {
+    ULONG dwOSVersionInfoSize;
+    ULONG dwMajorVersion;
+    ULONG dwMinorVersion;
+    ULONG dwBuildNumber;
+    ULONG dwPlatformId;
+    WCHAR szCSDVersion[128];
+};
+
+// Windows 10 (build < 22000) uses the classic taskbar: Start is at the far left,
+// there is no weather widgets button, and app buttons live in a toolbar rather
+// than in a XAML repeater. UIA on that taskbar exposes panes only, so the
+// Windows 11 widget/weather probe would reserve a 176px left area and mistake
+// the "News and interests" button for an app icon.
+bool IsWindows10Taskbar() {
+    using RtlGetVersionFn = LONG(WINAPI*)(OsVersionInfoWx*);
+    static const bool result = []() {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto fn = ntdll ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+        if (!fn) return false;
+        OsVersionInfoWx vi{};
+        vi.dwOSVersionInfoSize = sizeof(vi);
+        if (fn(&vi) != 0) return false;
+        return vi.dwMajorVersion == 10 && vi.dwBuildNumber > 0 && vi.dwBuildNumber < 22000;
+    }();
+    return result;
+}
+
+struct FindClassCtx {
+    const wchar_t* cls;
+    HWND found;
+};
+
+BOOL CALLBACK FindClassProc(HWND h, LPARAM l) {
+    auto* ctx = reinterpret_cast<FindClassCtx*>(l);
+    wchar_t cls[128] = {};
+    GetClassNameW(h, cls, 128);
+    if (_wcsicmp(cls, ctx->cls) == 0) {
+        ctx->found = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+HWND FindDescendantByClass(HWND parent, const wchar_t* cls) {
+    FindClassCtx ctx{cls, nullptr};
+    EnumChildWindows(parent, FindClassProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
+}
+
+// Explorer and the taskbar share an address space, so the classic taskbar's
+// toolbar (MSTaskListWClass) can answer TB_GETITEMRECT directly. This gives
+// the right edge of the last real app button, leaving the empty taskbar space
+// before News/interests or the tray available for the capsule.
+struct TaskButtonRects {
+    int count = 0;
+    int visible = 0;
+    LONG visibleRight = 0;
+    LONG allRight = 0;
+};
+
+// On the classic Windows 10 taskbar the app buttons are exposed through MSAA
+// (MSTaskListWClass), while UIA only exposes the outer panes. Each child gives
+// its screen rectangle; invisible/off-screen placeholders are skipped.
+TaskButtonRects GetTaskListMsaaRects(HWND hTaskList) {
+    TaskButtonRects info;
+    if (!hTaskList) return info;
+    IAccessible* acc = nullptr;
+    if (FAILED(AccessibleObjectFromWindow(hTaskList, OBJID_CLIENT, IID_IAccessible,
+                                          reinterpret_cast<void**>(&acc))) ||
+        !acc) {
+        return info;
+    }
+    long count = 0;
+    if (SUCCEEDED(acc->get_accChildCount(&count)) && count > 0) {
+        info.count = static_cast<int>(count);
+        for (long i = 1; i <= count; ++i) {
+            VARIANT child;
+            VariantInit(&child);
+            child.vt = VT_I4;
+            child.lVal = i;
+            long x = 0, y = 0, w = 0, h = 0;
+            if (SUCCEEDED(acc->accLocation(&x, &y, &w, &h, child)) && w > 0 && h > 0) {
+                LONG right = x + w;
+                if (right > info.allRight) info.allRight = right;
+                VARIANT st;
+                VariantInit(&st);
+                long state = 0;
+                if (SUCCEEDED(acc->get_accState(child, &st)) && st.vt == VT_I4) state = st.lVal;
+                VariantClear(&st);
+                wchar_t nameBuf[128] = {};
+                BSTR bstrName = nullptr;
+                if (SUCCEEDED(acc->get_accName(child, &bstrName)) && bstrName) {
+                    wcsncpy_s(nameBuf, bstrName, _TRUNCATE);
+                    SysFreeString(bstrName);
+                }
+                const bool hidden = (state & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)) != 0;
+                // The classic task list has a trailing unnamed placeholder button
+                // (ROLE_SYSTEM_GRAPHIC) that draws nothing; skip those.
+                const bool empty = nameBuf[0] == 0;
+                if (!hidden && !empty) {
+                    ++info.visible;
+                    if (right > info.visibleRight) info.visibleRight = right;
+                }
+            }
+            VariantClear(&child);
+        }
+    }
+    acc->Release();
+    return info;
+}
+
 TaskbarAnchor QueryTaskbar(bool includeWidgets) {
     TaskbarAnchor a;
     HWND hTb = FindWindowW(L"Shell_TrayWnd", nullptr);
@@ -1839,6 +2117,36 @@ TaskbarAnchor QueryTaskbar(bool includeWidgets) {
             a.tray = r;
             a.hasTray = true;
         }
+    }
+    if (IsWindows10Taskbar()) {
+        if (!a.hasStart) {
+            HWND hStartAlt = FindDescendantByClass(hTb, L"Start");
+            RECT r{};
+            if (hStartAlt && GetWindowRect(hStartAlt, &r) && r.right > r.left && r.left >= tb.left && r.right <= tb.right) {
+                a.start = r;
+                a.hasStart = true;
+            }
+        }
+        HWND hNews = FindWindowExW(hTb, nullptr, L"DynamicContent2", nullptr);
+        if (hNews && IsWindowVisible(hNews)) {
+            RECT r{};
+            if (GetWindowRect(hNews, &r) && r.right > r.left + 4 && r.left >= tb.left && r.left < tb.right) {
+                a.hasRightBound = true;
+                a.rightBound = r.left;
+            }
+        }
+        HWND hTaskList = FindDescendantByClass(hTb, L"MSTaskListWClass");
+        TaskButtonRects btns = GetTaskListMsaaRects(hTaskList);
+        LONG buttonsRight = btns.visibleRight > 0 ? btns.visibleRight : btns.allRight;
+        if (buttonsRight > tb.left && buttonsRight < tb.right) {
+            a.hasAppIcons = true;
+            a.appIconsRight = buttonsRight;
+        } else if (a.hasApps) {
+            a.hasAppIcons = true;
+            a.appIconsRight = a.apps.right;
+        }
+        a.hasWidgets = false;
+        return a;
     }
     g_uiaProbe.Refresh(hTb);
     if (g_uiaProbe.trayFound && g_uiaProbe.trayLeft > a.taskbar.left && g_uiaProbe.trayLeft < a.taskbar.right) {
@@ -2071,7 +2379,7 @@ void RestoreLegacyTaskbarAl() {
 
 void TickWidget(HWND hwnd) {
     if (!g_renderer || !g_sensors) return;
-    tsxaml::StartInit();
+    if (!IsWindows10Taskbar()) tsxaml::StartInit();
     HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
     if (!hTaskbar || !IsWindowVisible(hTaskbar) || IsFullScreenBlockingTaskbar(hTaskbar)) {
         HideIfVisible(hwnd);
@@ -2089,6 +2397,7 @@ void TickWidget(HWND hwnd) {
     cfg.showClock = s.showClock;
     cfg.showPower = s.showPower;
     cfg.showFan = s.showFan;
+    cfg.showMem = s.showMem;
     cfg.showGpu = s.showGpu;
     cfg.gpuIndex = s.gpuIndex;
     cfg.itemOrder = s.itemOrder;
@@ -2116,7 +2425,7 @@ void TickWidget(HWND hwnd) {
     // Hide the GPU row when disabled in Settings or when the selected adapter
     // exposes no metrics at all (e.g. AMD/Intel iGPU without a supported backend).
     rd.gpu.present = cfg.showGpu && gpu.present &&
-                     (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan);
+                     (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan || gpu.hasMem);
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
     {
@@ -2129,6 +2438,7 @@ void TickWidget(HWND hwnd) {
         rd.colW[2] = 52; // clock "4.55GHz"
         rd.colW[3] = 40; // power "142W"
         rd.colW[4] = rpmFan ? 58 : (pctFan ? 36 : 22);
+        rd.colW[5] = 54; // memory "18.4GB" / "128.4GB"
     }
     {
         DWORD light = 0, sz = sizeof(light);
@@ -2148,7 +2458,7 @@ void TickWidget(HWND hwnd) {
         if (order.empty()) order.push_back(0);
     }
     const int N = static_cast<int>(order.size());
-    const int minVis = std::clamp(cfg.minVisible, 1, 5);
+    const int minVis = std::clamp(cfg.minVisible, 1, kMetricCount);
     const int rotSec = std::max(1, cfg.rotateSeconds);
 
     auto rotWidthFor = [&](int startIdx) {
@@ -2251,7 +2561,7 @@ void TickWidget(HWND hwnd) {
         for (int k = N - 2; k >= minVis; --k) {
             if (k < 1) break;
             std::vector<int> cols(order.begin(), order.begin() + k);
-            cols.push_back(5);
+            cols.push_back(kRotateColumn);
             rd.cols = cols;
             rd.rotateWidth = rotWidthFor(k);
             rd.rotateMetric = rotMetricAt(k);
@@ -2263,7 +2573,7 @@ void TickWidget(HWND hwnd) {
         int k = std::min(minVis, N);
         if (N >= 3 && k <= N - 2) {
             std::vector<int> cols(order.begin(), order.begin() + k);
-            cols.push_back(5);
+            cols.push_back(kRotateColumn);
             rd.cols = cols;
             rd.rotateWidth = rotWidthFor(k);
             rd.rotateMetric = rotMetricAt(k);
@@ -2317,6 +2627,10 @@ void TickWidget(HWND hwnd) {
         else if (anchor.hasApps) ll = std::max(ll, static_cast<int>(anchor.apps.right) + gapPx);
         int rl = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gapPx
                                 : static_cast<int>(anchor.taskbar.right) - edgePx;
+        if (anchor.hasRightBound) {
+            int rb = static_cast<int>(anchor.rightBound) - gapPx;
+            if (rb < rl) rl = rb;
+        }
         // Left-aligned taskbar: the weather/widgets button sits on the right
         // side (between the app group and the tray); keep the capsule clear of
         // it as well.
@@ -2573,7 +2887,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI TaskbarSysMonWidgetThread(LPVOID) 
 
     V2Log(L"widget thread starting (pid=%lu)", pid);
     RestoreLegacyTaskbarAl();
-    tsxaml::StartInit();
+    if (!IsWindows10Taskbar()) tsxaml::StartInit();
     LoadSettings();
     GdiplusStartupInput gdiplusStartupInput;
     if (GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr) != Ok) {

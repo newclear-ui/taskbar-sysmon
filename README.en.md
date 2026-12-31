@@ -2,8 +2,8 @@
 
 # Taskbar SysMon
 
-A lightweight system monitor that shows CPU/GPU status inside the Windows 11 taskbar.
-It is rendered in the same DWM band as the taskbar, with a tray icon for Settings, About, and Exit.
+A lightweight system monitor that shows CPU/GPU status inside the Windows 11/10 taskbar.
+It is drawn directly on the taskbar surface, with a tray icon for Settings, About, and Exit.
 
 ## Download
 
@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.3.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.3.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.4.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.4.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -26,7 +26,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **Taskbar-integrated display** — drawn directly on the taskbar surface without background or border; click-through
 - **Left / right placement** — left sits between the weather/widgets area and the Start button; right sits between the app icon group and the system tray
   - If there is not enough room on the right, only Start/Search/running app icons shift left by the needed amount (tray and weather stay in place)
-- **1 / 2 lines**, **item on/off** (temp, usage, clock, power, fan), **item order**
+- **1 / 2 lines**, **item on/off** (temp, usage, clock, power, fan, memory), **item order**
+- **Memory usage** — CPU row shows system RAM usage, GPU row shows GPU memory usage in GB
 - **Auto-collapse + rotation in narrow slots** — lower-priority items merge into one rotating cell with a configurable minimum number of fixed columns
 - **Dynamic colors** — colors change with temperature, usage, and power levels
 - **CPU / GPU visibility** — CPU is always shown; GPU can be turned on or off in Settings (`showGpu`)
@@ -36,7 +37,9 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **Sensors**
   - CPU temperature, package power, fan RPM: elevated sensor service + PawnIO — native AMD Ryzen (SMN/RAPL) and Intel Core (MSR/RAPL) support (no Core Temp required)
   - CPU usage and clock: Windows performance counters
+  - CPU system memory usage: Windows physical memory usage (`GlobalMemoryStatusEx`)
   - GPU temperature, usage, clock, power, fan: NVIDIA NVML / AMD ADL / Intel IGCL
+  - GPU memory usage: NVIDIA via NVML; AMD/Intel via Windows GPU Adapter Memory counters (PDH, Dedicated+Shared)
   - For AMD/Intel GPUs where the vendor API provides no reading, usage falls back to Windows GPU Engine counters (PDH)
   - The GPU row is hidden automatically when no supported GPU/metric is available
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
@@ -62,9 +65,13 @@ Settings and About windows:
 
 ![About window](docs/screenshots/native-v2-about-en.png)
 
+Windows 10 (VM, 1920×1080):
+
+![Windows 10 taskbar](docs/screenshots/win10-test-1920.png)
+
 ## Build and install from source
 
-Requirements: Windows 11 x64, administrator privileges.
+Requirements: Windows 10/11 x64, administrator privileges.
 
 ```powershell
 # 1) Build (normal privileges)
@@ -98,10 +105,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ## Notes
 
-- Windows 11 x64 only.
+- Windows 10/11 x64 only.
+  - On Windows 10 the capsule is placed in the free gap between the classic taskbar app buttons and
+    the News and interests button / system tray; the Windows 11 XAML margin adjustment is not used.
 - **GPU**: supports NVIDIA NVML, AMD ADL, and Intel IGCL. The corresponding vendor graphics driver must
-  be installed; vendor DLLs are not bundled. When the vendor API is unavailable, usage falls back to
-  Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
+  be installed; vendor DLLs are not bundled. GPU memory usage comes from NVML on NVIDIA and from
+  Windows GPU Adapter Memory counters (PDH) on other GPUs. When the vendor API is unavailable, usage falls
+  back to Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
 - **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
   Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x Super I/O boards only; if no fan
   sensor is available, the fan item is automatically removed from the display
