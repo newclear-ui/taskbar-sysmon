@@ -110,6 +110,7 @@ DACL: `SYSTEM`/`Administrators` 전체, `Authenticated Users` 읽기(`GR`).
     - `AsusWmi`: `ROOT\WMI` `AsusAtkWmi_WMNB.DSTS(0x00110013/0x00110014)` → 하위 16비트 × 100 RPM, presence bit `0x10000`
     - `DellSmm`: PawnIO `DellSMM.bin` `ioctl_query_smm` (`GET_SPEED 0x02a3`, fan 0/1)
     - `HpOmenEc`: PawnIO `LpcACPIEC.bin` EC `0xB0/0xB1` 16비트 RPM (문자열 `OMEN`/`VICTUS` 매칭)
+  - 상세 지원 현황과 미지원 사유: [`docs/hardware-support.md`](../docs/hardware-support.md)
   - **지원 보류 중인 벤더 (추측 구현하지 않음)**
     - **MSI EC**: 모델별 EC 레지스터 맵이 달라 일반화 불가. 잘못된 EC 접근은 팬·전원·충전 상태에 영향을 줄 수 있음
     - **Acer WMI**: `AcerGamingFunction.GetGamingFanSpeed`가 RPM이 아닌 **팬 속도 %**만 제공해 현재 RPM 기반 공유 메모리 형식과 불일치. WMI 메서드/채널 검증도 필요

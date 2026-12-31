@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.5.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.5.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.6.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.6.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -117,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards and ThinkPad EC; if no fan
   sensor is available, the fan item is automatically removed from the display
   - Laptop fan providers implemented: ThinkPad EC, Lenovo Legion WMI, ASUS ATKACPI WMI, Dell SMM, and HP Omen/Victus EC.
-  - MSI EC, Acer WMI, Razer HID, and Clevo/TongFang EC are currently unsupported pending model-specific EC maps/protocol verification; they are not implemented by guessing. See [`service/README.md`](service/README.md) for details.
+  - MSI EC, Acer WMI, Razer HID, and Clevo/TongFang EC are currently unsupported pending model-specific EC maps/protocol verification; they are not implemented by guessing. See [`docs/hardware-support.md`](docs/hardware-support.md) and [`service/README.md`](service/README.md) for details.
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.

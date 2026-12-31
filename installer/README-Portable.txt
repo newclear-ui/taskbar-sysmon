@@ -1,4 +1,4 @@
-Taskbar SysMon Portable 0.1.5
+Taskbar SysMon Portable 0.1.6
 =============================
 
 Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.

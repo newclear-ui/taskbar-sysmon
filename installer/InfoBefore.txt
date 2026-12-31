@@ -1,4 +1,4 @@
-Taskbar SysMon 0.1.5
+Taskbar SysMon 0.1.6
 
 ■ 함께 설치되는 구성 요소
 - TaskbarSysMonV2 (agent / bootstrap / widget)
@@ -27,7 +27,7 @@ Taskbar SysMon 0.1.5
 - 라이선스 전문은 설치 폴더의 redist 폴더에 포함됩니다.
 
 ------------------------------------------------------------------------
-Taskbar SysMon 0.1.5 (English)
+Taskbar SysMon 0.1.6 (English)
 
 Bundled components
 - TaskbarSysMonV2 (agent / bootstrap / widget)
