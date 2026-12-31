@@ -116,7 +116,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   메모리 정보, 그 외에는 Windows GPU Adapter Memory 카운터(PDH)를 사용합니다.
   벤더 API가 없는 경우 Windows GPU Engine 카운터로 사용률만 표시하며, 값이 전혀 없으면 GPU 행을 숨깁니다.
 - **CPU**: CPU 온도·전력을 AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)에서 네이티브로 읽습니다.
-  팬 RPM은 Nuvoton NCT679x / ITE IT87xx / Fintek F718xx 계열 Super I/O에서 읽으며, 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로
+  팬 RPM은 Nuvoton NCT679x / ITE IT87xx / Fintek F718xx 계열 Super I/O와 ThinkPad EC에서 읽으며, 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로
   제외됩니다. Core Temp는 설치하거나 사용하지 않습니다.
   지원 환경은 [`service/README.md`](service/README.md)를 참고하세요.
 - PawnIO가 설치되어 있지 않으면 설치 프로그램/포터블에 포함된 공식 `PawnIO_setup.exe` 2.2.0을
@@ -137,7 +137,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ### License
 
 - `native/`, `service/`: MIT
-- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` 포함)
+- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` 포함)
 - PawnIO 드라이버: GPL-2.0 (공식 `PawnIO_setup.exe` 2.2.0을 설치 프로그램·포터블에 포함, 소스: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 - Intel IGCL 헤더 선언: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)
 
@@ -258,7 +258,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   Windows GPU Adapter Memory counters (PDH) on other GPUs. When the vendor API is unavailable, usage falls
   back to Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
 - **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
-  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards; if no fan
+  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards and ThinkPad EC; if no fan
   sensor is available, the fan item is automatically removed from the display
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
@@ -279,6 +279,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ### License
 
 - `native/`, `service/`: MIT
-- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
+- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
 - PawnIO driver: GPL-2.0 (official `PawnIO_setup.exe` 2.2.0 bundled in the installer and portable package; source: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 - Intel IGCL header declarations: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)

@@ -17,6 +17,7 @@ PawnIO 드라이버는 Administrators/SYSTEM만 열 수 있기 때문에, 일반
 | CPU 온도 (°C) — Intel | MSR `0x1B1` (PACKAGE_THERM_STATUS) / `0x19C` (THERM_STATUS) DTS, TjMax는 `0x1A2` (TEMPERATURE_TARGET) | `IntelMSR.bin` |
 | CPU 패키지 전력 (W) — Intel | RAPL MSR `0x606` (POWER_UNIT) + `0x611` (PKG_ENERGY_STATUS) 델타 | `IntelMSR.bin` |
 | CPU 팬 (RPM) | Super I/O Nuvoton NCT679x 13비트 tach (bank 4) / ITE IT87xx 16비트 tach / Fintek F718xx 16비트 tach — 슬롯 0(0x2E)/1(0x4E) 자동 탐색 (AMD/Intel 공통) | `LpcIO.bin` |
+| 노트북 CPU 팬 (RPM) | Lenovo ThinkPad EC 읽기 전용 (`0x84/0x85`, EC 보조창 0x1600 또는 0x62/0x66) — 초기 감지 후 프로바이더 캐시 | `LpcThinkpadEC.bin`, `LpcACPIEC.bin` |
 
 - CPU 벤더는 CPUID로 자동 판별하며, AMD는 `AMDFamily17.bin`, Intel은 `IntelMSR.bin`을 로드합니다.
   Core Temp는 설치하거나 사용하지 않습니다.
@@ -96,8 +97,15 @@ DACL: `SYSTEM`/`Administrators` 전체, `Authenticated Users` 읽기(`GR`).
 - **Winbond (legacy W836xx)** — 공식 W83627DHG-P 데이터시트: <https://www.nuvoton.com/resource-files/DA00-WW83627DHG-P.pdf>
   - 레거시 8비트 bank 방식 tach라 현재 미구현. 지원 예정 시 위 데이터시트와 Linux `w83627hf`/LHM `W836XX.cs` 기준으로 추가 예정
 
+- **노트북 프로바이더 (v0.1.5 이후)**
+  - 서비스 시작 시 SMBIOS 레지스트리(`HKLM\HARDWARE\DESCRIPTION\System\BIOS`)에서 제조사·모델을 읽고 로그에 기록
+  - 현재 구현: **Lenovo ThinkPad EC** (ThinkPad 문자열이 있는 Lenovo만 매칭)
+  - 처음 감지에 성공하면 레지스트리 `HKLM\SOFTWARE\TaskbarSysMon`의 `LaptopVendor` / `LaptopProduct` / `LaptopFanProvider`에 저장하고, 다음 시작 시 같은 모델이면 캐시된 프로바이더를 바로 사용
+  - 캐시된 프로바이더가 실패하면 자동으로 다시 감지
+  - EC는 읽기 전용만 수행하며 `Access_EC` 뮤텍스를 사용. 추가 벤더(Lenovo Legion WMI, ASUS ATKACPI, MSI EC, HP, Dell, Acer, Razer, Clevo 등)는 동일한 프로바이더 구조에 순차 추가 예정
+
 ## 라이선스
 
 - 이 서비스 코드: MIT
-- `modules/AMDFamily17.bin`, `modules/IntelMSR.bin`, `modules/LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later) — `modules/COPYING` 포함
+- `modules/AMDFamily17.bin`, `modules/IntelMSR.bin`, `modules/LpcIO.bin`, `modules/LpcThinkpadEC.bin`, `modules/LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later) — `modules/COPYING` 포함
 - PawnIO 드라이버: GPL-2.0 (별도 공식 설치본, 특수 예외 조항 포함; 이 저장소에 바이너리를 포함하지 않음)

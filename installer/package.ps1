@@ -30,6 +30,8 @@ $required = @(
     (Join-Path $root 'service\modules\AMDFamily17.bin'),
     (Join-Path $root 'service\modules\IntelMSR.bin'),
     (Join-Path $root 'service\modules\LpcIO.bin'),
+    (Join-Path $root 'service\modules\LpcThinkpadEC.bin'),
+    (Join-Path $root 'service\modules\LpcACPIEC.bin'),
     (Join-Path $root 'service\modules\COPYING')
 )
 foreach ($f in $required) {
@@ -83,6 +85,8 @@ Copy-Item (Join-Path $serviceBuild 'TaskbarSysMonSvc.exe') $stageRoot -Force
 Copy-Item (Join-Path $root 'service\modules\AMDFamily17.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\IntelMSR.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\LpcIO.bin') $stageModules -Force
+Copy-Item (Join-Path $root 'service\modules\LpcThinkpadEC.bin') $stageModules -Force
+Copy-Item (Join-Path $root 'service\modules\LpcACPIEC.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\COPYING') $stageModules -Force
 Copy-Item $pawnioExe $stageRedist -Force
 Copy-Item (Join-Path $PSScriptRoot 'licenses\PawnIO-GPL-2.0.txt') $stageRedist -Force

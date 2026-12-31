@@ -114,7 +114,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   Windows GPU Adapter Memory counters (PDH) on other GPUs. When the vendor API is unavailable, usage falls
   back to Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
 - **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
-  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards; if no fan
+  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards and ThinkPad EC; if no fan
   sensor is available, the fan item is automatically removed from the display
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
@@ -135,6 +135,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ## License
 
 - `native/`, `service/`: MIT
-- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
+- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
 - PawnIO driver: GPL-2.0 (official `PawnIO_setup.exe` 2.2.0 bundled in the installer and portable package; source: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 - Intel IGCL header declarations: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)

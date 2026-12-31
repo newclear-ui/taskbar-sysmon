@@ -69,6 +69,8 @@ Source: "..\service\build\Release\TaskbarSysMonSvc.exe"; DestDir: "{app}"; Flags
 Source: "..\service\modules\AMDFamily17.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\IntelMSR.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\LpcIO.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
+Source: "..\service\modules\LpcThinkpadEC.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
+Source: "..\service\modules\LpcACPIEC.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\COPYING"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "vendor\PawnIO_setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion
 Source: "licenses\PawnIO-GPL-2.0.txt"; DestDir: "{app}\redist"; Flags: ignoreversion

@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -157,6 +158,14 @@ bool g_pawnReady = false;
 PawnHandle g_amd;
 PawnHandle g_intel;
 PawnHandle g_lpc;
+PawnHandle g_tpEc;
+bool g_laptopFanReady = false;
+std::wstring g_laptopProvider;
+std::wstring g_laptopVendor;
+std::wstring g_laptopProduct;
+HANDLE g_tpEcMutex = nullptr;
+int g_tpEcCtrlPort = 0;
+int g_tpEcDataPort = 0;
 
 enum class CpuVendor { Unknown, Amd, Intel };
 CpuVendor g_cpuVendor = CpuVendor::Unknown;
@@ -589,7 +598,237 @@ bool InitSuperIo() {
     return g_sioReady;
 }
 
+// ---- Laptop vendor/model detection + read-only fan providers ----------------
+std::wstring TrimWide(std::wstring s) {
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t' || s.back() == L'\r' || s.back() == L'\n' || s.back() == 0))
+        s.pop_back();
+    size_t i = 0;
+    while (i < s.size() && (s[i] == L' ' || s[i] == L'\t')) ++i;
+    return s.substr(i);
+}
+
+std::wstring UpperWide(std::wstring s) {
+    for (auto& c : s) c = (wchar_t)towupper(c);
+    return s;
+}
+
+std::wstring RegReadStrVal(HKEY root, const wchar_t* sub, const wchar_t* name) {
+    wchar_t buf[512] = {};
+    DWORD cb = sizeof(buf), type = 0;
+    if (RegGetValueW(root, sub, name, RRF_RT_REG_SZ, &type, buf, &cb) != ERROR_SUCCESS) return L"";
+    buf[511] = 0;
+    return TrimWide(buf);
+}
+
+void RegWriteStrVal(HKEY root, const wchar_t* sub, const wchar_t* name, const std::wstring& value) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(root, sub, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+    RegSetValueExW(k, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                   static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+}
+
+void RegDeleteVal(HKEY root, const wchar_t* sub, const wchar_t* name) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, sub, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    RegDeleteValueW(k, name);
+    RegCloseKey(k);
+}
+
+const wchar_t* kLaptopCacheKey = L"SOFTWARE\\TaskbarSysMon";
+
+struct LaptopInfo {
+    std::wstring vendor;
+    std::wstring product;
+    std::wstring version;
+    std::wstring sku;
+    std::wstring boardVendor;
+    std::wstring boardProduct;
+};
+
+LaptopInfo DetectLaptopInfo() {
+    const wchar_t* biosKey = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    LaptopInfo i;
+    i.vendor = RegReadStrVal(HKEY_LOCAL_MACHINE, biosKey, L"SystemManufacturer");
+    i.product = RegReadStrVal(HKEY_LOCAL_MACHINE, biosKey, L"SystemProductName");
+    i.version = RegReadStrVal(HKEY_LOCAL_MACHINE, biosKey, L"SystemVersion");
+    i.sku = RegReadStrVal(HKEY_LOCAL_MACHINE, biosKey, L"SystemSKU");
+    i.boardVendor = RegReadStrVal(HKEY_LOCAL_MACHINE, biosKey, L"BaseBoardManufacturer");
+    i.boardProduct = RegReadStrVal(HKEY_LOCAL_MACHINE, biosKey, L"BaseBoardProduct");
+    return i;
+}
+
+// PawnIO LpcThinkpadEC / LpcACPIEC expose ioctl_pio_read / ioctl_pio_write.
+bool TpEcPioRead(uint16_t port, uint8_t* val) {
+    ULONG64 in[1] = {port};
+    ULONG64 out[1] = {};
+    if (FAILED(g_tpEc.Exec("ioctl_pio_read", in, 1, out, 1))) return false;
+    *val = (uint8_t)(out[0] & 0xFF);
+    return true;
+}
+
+bool TpEcPioWrite(uint16_t port, uint8_t val) {
+    ULONG64 in[2] = {port, val};
+    return SUCCEEDED(g_tpEc.Exec("ioctl_pio_write", in, 2, nullptr, 0));
+}
+
+bool TpEcWaitClear(uint16_t ctrl, uint8_t flags, int timeoutMs) {
+    DWORD start = GetTickCount();
+    for (;;) {
+        uint8_t st = 0;
+        if (!TpEcPioRead(ctrl, &st)) return false;
+        if ((st & flags) == 0) return true;
+        if ((int)(GetTickCount() - start) >= timeoutMs) return false;
+        Sleep(1);
+    }
+}
+
+bool TpEcWaitSet(uint16_t ctrl, uint8_t flags, int timeoutMs) {
+    DWORD start = GetTickCount();
+    for (;;) {
+        uint8_t st = 0;
+        if (!TpEcPioRead(ctrl, &st)) return false;
+        if ((st & flags) != 0) return true;
+        if ((int)(GetTickCount() - start) >= timeoutMs) return false;
+        Sleep(1);
+    }
+}
+
+bool TpEcReadByteLocked(uint8_t offset, uint8_t* out) {
+    const uint16_t ctrl = (uint16_t)g_tpEcCtrlPort;
+    const uint16_t data = (uint16_t)g_tpEcDataPort;
+    // Wait for controller ready; drain a stale output byte if present.
+    DWORD start = GetTickCount();
+    for (;;) {
+        uint8_t st = 0;
+        if (!TpEcPioRead(ctrl, &st)) return false;
+        if (st & 0x01) {
+            uint8_t dummy = 0;
+            TpEcPioRead(data, &dummy);
+        } else if ((st & 0x02) == 0) {
+            break;
+        }
+        if ((int)(GetTickCount() - start) >= 60) return false;
+        Sleep(1);
+    }
+    if (!TpEcPioWrite(ctrl, 0x80)) return false; // ACPI EC read command
+    if (!TpEcWaitClear(ctrl, 0x02, 60)) return false;
+    if (!TpEcPioWrite(data, offset)) return false;
+    if (!TpEcWaitClear(ctrl, 0x02, 60)) return false;
+    if (!TpEcWaitSet(ctrl, 0x01, 60)) return false;
+    return TpEcPioRead(data, out);
+}
+
+bool TryInitThinkPadEc() {
+    struct Layout {
+        const wchar_t* file;
+        const char* name;
+        int ctrl;
+        int data;
+    };
+    static const Layout layouts[] = {
+        {L"LpcThinkpadEC.bin", "ThinkPadEC/0x1600", 0x1604, 0x1600},
+        {L"LpcACPIEC.bin", "ThinkPadEC/0x62", 0x66, 0x62},
+    };
+    if (!g_tpEcMutex) g_tpEcMutex = OpenNamedMutex(L"Access_EC");
+    for (const auto& layout : layouts) {
+        std::vector<unsigned char> blob;
+        if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\" + layout.file, blob)) {
+            Log("laptop: module %ls missing", layout.file);
+            continue;
+        }
+        if (!g_tpEc.Open(blob)) {
+            Log("laptop: could not open %s", layout.name);
+            continue;
+        }
+        g_tpEcCtrlPort = layout.ctrl;
+        g_tpEcDataPort = layout.data;
+        bool ok = false;
+        int rpm = -1;
+        {
+            ScopedLock lock(g_tpEcMutex);
+            uint8_t lo = 0, hi = 0;
+            if (TpEcReadByteLocked(0x84, &lo) && TpEcReadByteLocked(0x85, &hi)) {
+                int v = (int)lo | ((int)hi << 8);
+                if (v >= 0 && v <= 0x1FFF) {
+                    ok = true;
+                    rpm = v;
+                }
+            }
+        }
+        if (ok) {
+            g_laptopProvider = L"ThinkPadEc";
+            Log("laptop provider=ThinkPadEc layout=%s fan=%dRPM", layout.name, rpm);
+            return true;
+        }
+        g_tpEc.Close();
+    }
+    Log("laptop: ThinkPadEc probe failed");
+    return false;
+}
+
+int ReadLaptopFanRpm(int* outIndex) {
+    if (!g_laptopFanReady || !g_tpEc.h) return -1;
+    if (g_laptopProvider == L"ThinkPadEc") {
+        uint8_t lo = 0, hi = 0;
+        bool ok = false;
+        {
+            ScopedLock lock(g_tpEcMutex);
+            ok = TpEcReadByteLocked(0x84, &lo) && TpEcReadByteLocked(0x85, &hi);
+        }
+        if (!ok) return -1;
+        int v = (int)lo | ((int)hi << 8);
+        if (v < 0 || v > 0x1FFF) return -1;
+        if (outIndex) *outIndex = 0;
+        return v;
+    }
+    return -1;
+}
+
+void InitLaptopFanProvider() {
+    g_laptopFanReady = false;
+    g_laptopProvider.clear();
+    LaptopInfo info = DetectLaptopInfo();
+    g_laptopVendor = info.vendor;
+    g_laptopProduct = info.product.empty() ? info.version : info.product;
+    Log("laptop detect: vendor=%ls product=%ls version=%ls sku=%ls board=%ls",
+        info.vendor.c_str(), info.product.c_str(), info.version.c_str(), info.sku.c_str(), info.boardProduct.c_str());
+
+    std::wstring all = UpperWide(info.vendor + L" " + info.product + L" " + info.version + L" " + info.sku + L" " +
+                                 info.boardVendor + L" " + info.boardProduct);
+    bool thinkpad = all.find(L"LENOVO") != std::wstring::npos && all.find(L"THINKPAD") != std::wstring::npos;
+
+    // Remember the provider that worked for this vendor/model.
+    std::wstring cachedVendor = RegReadStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopVendor");
+    std::wstring cachedProduct = RegReadStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopProduct");
+    std::wstring cachedProvider = RegReadStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider");
+    if (!cachedVendor.empty() && !cachedProduct.empty() && !cachedProvider.empty() &&
+        _wcsicmp(cachedVendor.c_str(), g_laptopVendor.c_str()) == 0 &&
+        _wcsicmp(cachedProduct.c_str(), g_laptopProduct.c_str()) == 0) {
+        if (cachedProvider == L"ThinkPadEc" && thinkpad) {
+            if (TryInitThinkPadEc()) {
+                g_laptopFanReady = true;
+                Log("laptop provider=ThinkPadEc (cached)");
+                return;
+            }
+            Log("laptop: cached provider failed; re-detecting");
+            RegDeleteVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider");
+        }
+    }
+
+    if (thinkpad && TryInitThinkPadEc()) {
+        g_laptopFanReady = true;
+        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopVendor", g_laptopVendor);
+        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopProduct", g_laptopProduct);
+        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider", g_laptopProvider);
+        Log("laptop provider=ThinkPadEc (detected and saved)");
+        return;
+    }
+    Log("laptop provider=none (vendor=%ls product=%ls)", info.vendor.c_str(), info.product.c_str());
+}
+
 int ReadFanRpm(int* outIndex) {
+    if (g_laptopFanReady) return ReadLaptopFanRpm(outIndex);
     if (!g_sioReady) return -1;
     int rpms[7] = {};
     ScopedLock lock(g_lpcMutex);
@@ -733,10 +972,12 @@ bool InitPawnIo() {
         if (!amdOk) intelOk = InitIntel();
     }
     bool lpcOk = InitSuperIo();
-    g_pawnReady = amdOk || intelOk || lpcOk;
-    Log("PawnIO init: vendor=%s amd=%d intel=%d lpc=%d",
+    InitLaptopFanProvider();
+    bool laptopOk = g_laptopFanReady;
+    g_pawnReady = amdOk || intelOk || lpcOk || laptopOk;
+    Log("PawnIO init: vendor=%s amd=%d intel=%d lpc=%d laptop=%d",
         g_cpuVendor == CpuVendor::Intel ? "Intel" : (g_cpuVendor == CpuVendor::Amd ? "AMD" : "Unknown"),
-        amdOk ? 1 : 0, intelOk ? 1 : 0, lpcOk ? 1 : 0);
+        amdOk ? 1 : 0, intelOk ? 1 : 0, lpcOk ? 1 : 0, laptopOk ? 1 : 0);
     return g_pawnReady;
 }
 
@@ -917,6 +1158,8 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     if (g_amd.h) g_amd.Close();
     if (g_intel.h) g_intel.Close();
     if (g_lpc.h) g_lpc.Close();
+    if (g_tpEc.h) g_tpEc.Close();
+    if (g_tpEcMutex) { CloseHandle(g_tpEcMutex); g_tpEcMutex = nullptr; }
     if (g_shm) UnmapViewOfFile(g_shm);
     if (g_shmHandle) CloseHandle(g_shmHandle);
     if (g_stopEvent) CloseHandle(g_stopEvent);

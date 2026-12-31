@@ -51,7 +51,7 @@ Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
 License
 -------
 - native/, service/: MIT
-- service/modules/AMDFamily17.bin, IntelMSR.bin, LpcIO.bin: PawnIO.Modules (LGPL-2.1-or-later, see modules/COPYING)
+- service/modules/AMDFamily17.bin, IntelMSR.bin, LpcIO.bin, LpcThinkpadEC.bin, LpcACPIEC.bin: PawnIO.Modules (LGPL-2.1-or-later, see modules/COPYING)
 - PawnIO driver: GPL-2.0 (official PawnIO_setup.exe 2.2.0 bundled in redist\; source https://github.com/namazso/PawnIO)
 - License texts are included in the redist\ folder.
 

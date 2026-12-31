@@ -175,7 +175,7 @@ function Register-SensorService([string]$dir) {
     if (-not (Test-Path -LiteralPath $exe)) {
         throw ('Service exe not found: {0}' -f $exe)
     }
-    foreach ($m in @('AMDFamily17.bin', 'IntelMSR.bin', 'LpcIO.bin')) {
+    foreach ($m in @('AMDFamily17.bin', 'IntelMSR.bin', 'LpcIO.bin', 'LpcThinkpadEC.bin', 'LpcACPIEC.bin')) {
         $mp = Join-Path $dir ('modules\' + $m)
         if (-not (Test-Path -LiteralPath $mp)) {
             throw ('Module not found: {0}' -f $mp)
