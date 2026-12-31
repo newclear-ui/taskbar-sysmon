@@ -838,7 +838,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.1  ·  v2 네이티브", L"v0.1.1  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.2  ·  v2 네이티브", L"v0.1.2  ·  v2 native"), SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
@@ -847,7 +847,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"\r\n"
                 L"구성 요소\r\n"
                 L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
-                L"· TaskbarSysMonSvc + PawnIO — CPU 온도·전력·팬 RPM 센서\r\n"
+                L"· TaskbarSysMonSvc — AMD·Intel CPU 센서 (온도·전력·팬)\r\n"
                 L"· GPU 센서 — NVIDIA NVML / AMD ADL / Intel IGCL\r\n"
                 L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
                 L"· PawnIO 드라이버 (GPL-2.0, 설치 프로그램에 포함)\r\n"
@@ -865,7 +865,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"\r\n"
                 L"Components\r\n"
                 L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
-                L"· TaskbarSysMonSvc + PawnIO — CPU temp, power, fan RPM sensors\r\n"
+                L"· TaskbarSysMonSvc — AMD/Intel CPU sensors (temp, power, fan)\r\n"
                 L"· GPU sensors — NVIDIA NVML / AMD ADL / Intel IGCL\r\n"
                 L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
                 L"· PawnIO driver (GPL-2.0, included in the installer)\r\n"

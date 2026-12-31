@@ -17,7 +17,7 @@ Taskbar SysMon (native/, service/) is licensed under the MIT License.
    from the repositories above.
 
 2) PawnIO.Modules
-   Files: modules/AMDFamily17.bin, modules/LpcIO.bin
+   Files: modules/AMDFamily17.bin, modules/IntelMSR.bin, modules/LpcIO.bin
    License: GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)
    License text: modules/COPYING
    Source code: https://github.com/namazso/PawnIO.Modules

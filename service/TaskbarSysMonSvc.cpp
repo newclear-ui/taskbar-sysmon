@@ -1,8 +1,8 @@
 // TaskbarSysMonSvc - elevated sensor helper for Taskbar SysMon.
 // Runs as LocalSystem (PawnIO device requires Administrators/SYSTEM), reads
 // CPU temperature / package power / CPU fan RPM through PawnIO modules
-// (AMDFamily17.bin + LpcIO.bin) and publishes them to a shared memory section
-// that the non-elevated Windhawk mod can read.
+// (AMD: AMDFamily17.bin, Intel: IntelMSR.bin, both: LpcIO.bin) and publishes
+// them to a shared memory section read by the widget.
 
 #include <windows.h>
 #include <sddl.h>
@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -154,7 +155,23 @@ struct ScopedLock {
 // ---- Sensor state
 bool g_pawnReady = false;
 PawnHandle g_amd;
+PawnHandle g_intel;
 PawnHandle g_lpc;
+
+enum class CpuVendor { Unknown, Amd, Intel };
+CpuVendor g_cpuVendor = CpuVendor::Unknown;
+
+CpuVendor DetectCpuVendor() {
+    int regs[4] = {};
+    __cpuid(regs, 0);
+    char vendor[13] = {};
+    memcpy(vendor, &regs[1], 4);
+    memcpy(vendor + 4, &regs[3], 4);
+    memcpy(vendor + 8, &regs[2], 4);
+    if (strcmp(vendor, "GenuineIntel") == 0) return CpuVendor::Intel;
+    if (strcmp(vendor, "AuthenticAMD") == 0) return CpuVendor::Amd;
+    return CpuVendor::Unknown;
+}
 
 // AMD RAPL
 double g_energyUnit = 0.0;
@@ -225,9 +242,127 @@ float DetectCpuTempLimit() {
     if (baseFamily == 0x6 || baseFamily == 0xF || baseFamily == 0x17 || baseFamily == 0x19 || baseFamily == 0x1A)
         model |= (extModel << 4);
     float limit = 95.0f;
-    if (baseFamily == 0x19 && model == 0x21) limit = 90.0f;
-    Log("CPU family=0x%X model=0x%X -> temp limit %.0fC", baseFamily, model, limit);
+    if (g_cpuVendor == CpuVendor::Intel) {
+        // Standard Intel TjMax fallback; refined from IA32_TEMPERATURE_TARGET
+        // once IntelMSR.bin is loaded.
+        limit = 100.0f;
+    } else if (baseFamily == 0x19 && model == 0x21) {
+        limit = 90.0f;
+    }
+    Log("CPU vendor=%s family=0x%X model=0x%X -> temp limit %.0fC",
+        g_cpuVendor == CpuVendor::Intel ? "Intel" : (g_cpuVendor == CpuVendor::Amd ? "AMD" : "Unknown"),
+        baseFamily, model, limit);
     return limit;
+}
+
+// ---- Intel native CPU sensors (IntelMSR.bin)
+// Temperature: IA32_PACKAGE_THERM_STATUS (0x1B1) / per-core IA32_THERM_STATUS
+// (0x19C) digital readout (bits 22:16) relative to TjMax from
+// IA32_TEMPERATURE_TARGET (0x1A2, bits 23:16).
+// Package power: RAPL PKG_ENERGY_STATUS (0x611) scaled by the unit in
+// RAPL_POWER_UNIT (0x606, bits 12:8). No Core Temp or other utility is used.
+namespace IntelMsr {
+const uint32_t kTempTarget = 0x1A2;
+const uint32_t kPackageTherm = 0x1B1;
+const uint32_t kCoreTherm = 0x19C;
+const uint32_t kRaplPowerUnit = 0x606;
+const uint32_t kPkgEnergyStatus = 0x611;
+} // namespace IntelMsr
+
+bool IntelReadMsr(uint32_t msr, uint64_t* out) {
+    if (!g_intel.h || !out) return false;
+    ULONG64 in[1] = {msr};
+    ULONG64 o[1] = {};
+    HRESULT hr = g_intel.Exec("ioctl_read_msr", in, 1, o, 1);
+    if (FAILED(hr)) return false;
+    *out = o[0];
+    return true;
+}
+
+bool InitIntel() {
+    std::vector<unsigned char> blob;
+    if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\IntelMSR.bin", blob)) {
+        Log("IntelMSR.bin not found");
+        return false;
+    }
+    if (!g_intel.Open(blob)) return false;
+    g_haveEnergyUnit = false;
+    g_haveLastEnergy = false;
+
+    uint64_t v = 0;
+    if (IntelReadMsr(IntelMsr::kTempTarget, &v)) {
+        int tjmax = static_cast<int>((v >> 16) & 0xFF);
+        if (tjmax >= 50 && tjmax <= 130) {
+            g_tempLimit = static_cast<float>(tjmax);
+            Log("Intel TjMax=%d C", tjmax);
+        } else {
+            Log("Intel IA32_TEMPERATURE_TARGET returned %d; using %.0f C", tjmax, g_tempLimit);
+        }
+    } else {
+        Log("Intel IA32_TEMPERATURE_TARGET read failed; using %.0f C", g_tempLimit);
+    }
+
+    if (IntelReadMsr(IntelMsr::kRaplPowerUnit, &v)) {
+        int esu = static_cast<int>((v >> 8) & 0x1F);
+        if (esu >= 0 && esu <= 31) {
+            g_energyUnit = std::pow(0.5, esu);
+            g_haveEnergyUnit = true;
+            Log("Intel power unit loaded (ESU=%d, unit=%g J)", esu, g_energyUnit);
+        }
+    } else {
+        Log("Intel RAPL_POWER_UNIT read failed");
+    }
+
+    uint64_t therm = 0;
+    if (IntelReadMsr(IntelMsr::kPackageTherm, &therm))
+        Log("Intel package therm raw=0x%llX", static_cast<unsigned long long>(therm));
+    else
+        Log("Intel package therm read failed");
+    return true;
+}
+
+bool ReadIntelTemp(float* outTemp) {
+    if (!g_intel.h || !outTemp) return false;
+    const double tjmax = g_tempLimit > 0.0f ? g_tempLimit : 100.0;
+    uint64_t v = 0;
+    if (IntelReadMsr(IntelMsr::kPackageTherm, &v) && (v & 0x80000000ULL)) {
+        int delta = static_cast<int>((v >> 16) & 0x7F);
+        double t = tjmax - delta;
+        if (t > 5.0 && t < 130.0) {
+            *outTemp = static_cast<float>(t);
+            return true;
+        }
+    }
+    // Per-core fallback (older Intel CPUs without package thermal status).
+    bool any = false;
+    double best = -1e9;
+    HANDLE th = GetCurrentThread();
+    GROUP_AFFINITY prev{};
+    bool havePrev = GetThreadGroupAffinity(th, &prev) != FALSE;
+    WORD groups = GetActiveProcessorGroupCount();
+    if (groups == 0) groups = 1;
+    for (WORD g = 0; g < groups; ++g) {
+        DWORD n = GetActiveProcessorCount(g);
+        if (n > 64) n = 64;
+        for (DWORD i = 0; i < n; ++i) {
+            GROUP_AFFINITY ga{};
+            ga.Group = g;
+            ga.Mask = static_cast<KAFFINITY>(1ULL << i);
+            if (!SetThreadGroupAffinity(th, &ga, nullptr)) continue;
+            if (IntelReadMsr(IntelMsr::kCoreTherm, &v) && (v & 0x80000000ULL)) {
+                int delta = static_cast<int>((v >> 16) & 0x7F);
+                double t = tjmax - delta;
+                if (t > 5.0 && t < 130.0 && t > best) {
+                    best = t;
+                    any = true;
+                }
+            }
+        }
+    }
+    if (havePrev) SetThreadGroupAffinity(th, &prev, nullptr);
+    if (!any) return false;
+    *outTemp = static_cast<float>(best);
+    return true;
 }
 
 // Probe Super I/O config slots 0 (0x2E/0x2F) and 1 (0x4E/0x4F) for a
@@ -386,10 +521,20 @@ bool InitPawnIo() {
         }
     }
     g_pciMutex = OpenNamedMutex(L"Access_PCI");
-    bool amdOk = InitAmd();
+    bool amdOk = false, intelOk = false;
+    if (g_cpuVendor == CpuVendor::Intel) {
+        intelOk = InitIntel();
+    } else if (g_cpuVendor == CpuVendor::Amd) {
+        amdOk = InitAmd();
+    } else {
+        amdOk = InitAmd();
+        if (!amdOk) intelOk = InitIntel();
+    }
     bool lpcOk = InitSuperIo();
-    g_pawnReady = amdOk || lpcOk;
-    Log("PawnIO init: amd=%d lpc=%d", amdOk ? 1 : 0, lpcOk ? 1 : 0);
+    g_pawnReady = amdOk || intelOk || lpcOk;
+    Log("PawnIO init: vendor=%s amd=%d intel=%d lpc=%d",
+        g_cpuVendor == CpuVendor::Intel ? "Intel" : (g_cpuVendor == CpuVendor::Amd ? "AMD" : "Unknown"),
+        amdOk ? 1 : 0, intelOk ? 1 : 0, lpcOk ? 1 : 0);
     return g_pawnReady;
 }
 
@@ -398,6 +543,33 @@ void PollOnce() {
     float temp = 0, tempLimit = g_tempLimit, power = 0, fan = 0;
     int fanIdx = -1;
 
+    if (g_intel.h) {
+        ScopedLock lock(g_pciMutex);
+        float t = 0;
+        if (ReadIntelTemp(&t)) {
+            flags |= kFlagTemp;
+            temp = t;
+        }
+        if (g_haveEnergyUnit) {
+            uint64_t raw = 0;
+            if (IntelReadMsr(IntelMsr::kPkgEnergyStatus, &raw)) {
+                uint32_t cur = static_cast<uint32_t>(raw & 0xFFFFFFFFULL);
+                ULONGLONG now = GetTickCount64();
+                if (g_haveLastEnergy && now > g_lastEnergyTick) {
+                    uint32_t delta = cur >= g_lastEnergy ? (cur - g_lastEnergy) : (0xFFFFFFFFu - g_lastEnergy + cur);
+                    double dt = static_cast<double>(now - g_lastEnergyTick) / 1000.0;
+                    double w = g_energyUnit * static_cast<double>(delta) / dt;
+                    if (w >= 0.0 && w < 800.0) {
+                        flags |= kFlagPower;
+                        power = static_cast<float>(w);
+                    }
+                }
+                g_lastEnergy = cur;
+                g_lastEnergyTick = now;
+                g_haveLastEnergy = true;
+            }
+        }
+    }
     if (g_amd.h) {
         ScopedLock lock(g_pciMutex);
         ULONG64 in[1] = {Consts::kSmnCurTmp};
@@ -530,6 +702,7 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
         return;
     }
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_cpuVendor = DetectCpuVendor();
     g_tempLimit = DetectCpuTempLimit();
     g_status.dwCurrentState = SERVICE_RUNNING;
     SetServiceStatus(g_statusHandle, &g_status);
@@ -540,6 +713,7 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_workerThread = nullptr;
 
     if (g_amd.h) g_amd.Close();
+    if (g_intel.h) g_intel.Close();
     if (g_lpc.h) g_lpc.Close();
     if (g_shm) UnmapViewOfFile(g_shm);
     if (g_shmHandle) CloseHandle(g_shmHandle);
@@ -568,6 +742,8 @@ int wmain() {
         Log("Run standalone (not via SCM)");
         if (!CreateSharedMemory()) return 1;
         g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        g_cpuVendor = DetectCpuVendor();
+        g_tempLimit = DetectCpuTempLimit();
         WorkerProc(nullptr);
         return 0;
     }

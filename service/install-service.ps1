@@ -8,7 +8,7 @@ $pawnsDir = 'C:\Program Files\PawnIO'
 $srcExe = Join-Path $PSScriptRoot 'build\Release\TaskbarSysMonSvc.exe'
 if (-not (Test-Path $srcExe)) { throw "Service exe not found: $srcExe (build service first)" }
 $srcModules = Join-Path $PSScriptRoot 'modules'
-foreach ($m in @('AMDFamily17.bin', 'LpcIO.bin')) {
+foreach ($m in @('AMDFamily17.bin', 'IntelMSR.bin', 'LpcIO.bin')) {
     if (-not (Test-Path (Join-Path $srcModules $m))) { throw "Module not found: $srcModules\$m" }
 }
 

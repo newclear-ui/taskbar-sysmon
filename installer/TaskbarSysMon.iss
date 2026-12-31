@@ -1,5 +1,5 @@
 ﻿; Taskbar SysMon installer script (Inno Setup 6+)
-#define AppVer "0.1.1"
+#define AppVer "0.1.2"
 #define AppName "Taskbar SysMon"
 #define AppPublisher "newclear-ui"
 #define AppURL "https://github.com/newclear-ui/taskbar-sysmon"
@@ -56,6 +56,7 @@ Source: "..\native\build\Release\TaskbarSysMonV2Bootstrap.dll"; DestDir: "{app}"
 Source: "..\native\build\Release\TaskbarSysMonV2Widget.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\service\build\Release\TaskbarSysMonSvc.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\service\modules\AMDFamily17.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
+Source: "..\service\modules\IntelMSR.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\LpcIO.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\COPYING"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "vendor\PawnIO_setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion

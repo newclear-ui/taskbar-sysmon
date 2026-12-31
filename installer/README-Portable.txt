@@ -1,4 +1,4 @@
-Taskbar SysMon Portable 0.1.1
+Taskbar SysMon Portable 0.1.2
 =============================
 
 Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
@@ -8,7 +8,8 @@ Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
 - GPU: temperature, usage, clock, power and fan are read from the installed graphics driver API:
   NVIDIA (NVML), AMD (ADL) or Intel (IGCL). Vendor drivers/DLLs are not bundled. If the vendor API
   provides no reading, Windows GPU Engine counters provide usage as a fallback.
-- CPU temperature, package power and CPU fan RPM need the sensor service (administrator):
+- CPU temperature, package power and CPU fan RPM need the sensor service (administrator;
+  native AMD Ryzen SMN/RAPL and Intel Core MSR/RAPL, no Core Temp required):
   run Install-Sensors.cmd (accept UAC). It uses the bundled official PawnIO_setup.exe
   (PawnIO 2.2.0, redist folder) if PawnIO is missing and registers TaskbarSysMonSvc
   pointing to this folder. Keep this folder at the same path while the service is
@@ -30,6 +31,7 @@ Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
   NVIDIA(NVML), AMD(ADL), Intel(IGCL). 벤더 드라이버/DLL은 포함되지 않습니다.
   벤더 API가 값을 주지 않으면 Windows GPU Engine 카운터로 사용률을 표시합니다.
 - CPU 온도·패키지 전력·CPU 팬 RPM은 센서 서비스(관리자)가 필요합니다.
+  AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)를 네이티브로 지원하며 Core Temp는 필요 없습니다.
   Install-Sensors.cmd를 실행해 UAC를 허용하세요. PawnIO가 없으면 redist 폴더에 포함된
   공식 PawnIO_setup.exe(PawnIO 2.2.0)로 자동 설치하고 이 폴더 경로로 TaskbarSysMonSvc
   서비스를 등록합니다. 등록 중에는 폴더를 옮기지 마세요.

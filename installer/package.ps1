@@ -3,7 +3,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1 -SkipBuild
 param(
-    [string]$Version = '0.1.1',
+    [string]$Version = '0.1.2',
     [string]$Configuration = 'Release',
     [switch]$SkipBuild,
     [string]$InnoSetupPath = ''
@@ -28,6 +28,7 @@ $required = @(
     (Join-Path $nativeBuild 'TaskbarSysMonV2Widget.dll'),
     (Join-Path $serviceBuild 'TaskbarSysMonSvc.exe'),
     (Join-Path $root 'service\modules\AMDFamily17.bin'),
+    (Join-Path $root 'service\modules\IntelMSR.bin'),
     (Join-Path $root 'service\modules\LpcIO.bin'),
     (Join-Path $root 'service\modules\COPYING')
 )
@@ -80,6 +81,7 @@ Copy-Item (Join-Path $nativeBuild 'TaskbarSysMonV2Bootstrap.dll') $stageRoot -Fo
 Copy-Item (Join-Path $nativeBuild 'TaskbarSysMonV2Widget.dll') $stageRoot -Force
 Copy-Item (Join-Path $serviceBuild 'TaskbarSysMonSvc.exe') $stageRoot -Force
 Copy-Item (Join-Path $root 'service\modules\AMDFamily17.bin') $stageModules -Force
+Copy-Item (Join-Path $root 'service\modules\IntelMSR.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\LpcIO.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\COPYING') $stageModules -Force
 Copy-Item $pawnioExe $stageRedist -Force

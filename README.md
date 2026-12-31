@@ -13,8 +13,8 @@ Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스�
 
 | 파일 | 설명 |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.1.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
-| `TaskbarSysMon-Portable-0.1.1.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
+| `TaskbarSysMon-Setup-0.1.2.exe` | 설치 프로그램. 설치 경로를 변경할 수 있고 시작 메뉴·제거 항목을 등록합니다. 공식 `PawnIO_setup.exe` 2.2.0과 라이선스가 포함되어 필요 시 자동 설치됩니다. |
+| `TaskbarSysMon-Portable-0.1.2.zip` | 포터블. 압축을 풀고 `TaskbarSysMonV2Agent.exe`를 실행합니다. CPU 센서는 `Install-Sensors.cmd`(관리자)로 사용합니다. PawnIO 포함. |
 
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
 - GPU 센서는 설치된 제조사 그래픽 드라이버의 API를 사용합니다.
@@ -35,7 +35,7 @@ Windows 11 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시스�
 - **트레이 아이콘** — 설정 창, 소개 창, 위젯 다시 시작, 종료
 - **언어** — 한국어 / English (설정 창, 소개 창, 트레이 메뉴)
 - **센서**
-  - CPU 온도·패키지 전력·팬 RPM: 관리자 센서 서비스 + PawnIO (Core Temp 불필요)
+  - CPU 온도·패키지 전력·팬 RPM: 관리자 센서 서비스 + PawnIO — AMD Ryzen(SMN/RAPL) / Intel Core(MSR/RAPL) 네이티브 지원 (Core Temp 불필요)
   - CPU 사용률·클럭: Windows 성능 카운터
   - GPU 온도·사용률·클럭·전력·팬: NVIDIA NVML / AMD ADL / Intel IGCL
   - 벤더 API가 값을 주지 않는 AMD/Intel GPU는 Windows GPU Engine 사용률(PDH)로 사용률 표시
@@ -102,9 +102,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **GPU**: NVIDIA NVML, AMD ADL, Intel IGCL을 지원합니다. 해당 제조사 그래픽 드라이버가 설치되어
   있어야 하며, 드라이버 DLL은 배포본에 포함되지 않습니다. 벤더 API가 없는 경우 Windows GPU Engine
   카운터로 사용률만 표시하며, 값이 전혀 없으면 GPU 행을 숨깁니다.
-- **CPU**: CPU 온도·전력·팬은 AMD Ryzen + Nuvoton NCT679x 계열 Super I/O에서 동작하며
-  지원 환경은 [`service/README.md`](service/README.md)를 참고하세요. Intel CPU는 Core Temp 실행 시
-  일부 값을 표시하고 없으면 `—`로 표시됩니다.
+- **CPU**: CPU 온도·전력을 AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)에서 네이티브로 읽습니다.
+  팬 RPM은 Nuvoton NCT679x 계열 Super I/O에서 읽으며, Core Temp는 설치하거나 사용하지 않습니다.
+  지원 환경은 [`service/README.md`](service/README.md)를 참고하세요.
 - PawnIO가 설치되어 있지 않으면 설치 프로그램/포터블에 포함된 공식 `PawnIO_setup.exe` 2.2.0을
   자동 실행합니다.
 - 오른쪽 배치의 공간 확보 기능은 작업표시줄 XAML 제어를 위해 첫 실행(또는 Windows 업데이트 후)
@@ -134,8 +134,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.1.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.1.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.2.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.2.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -223,9 +223,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **GPU**: supports NVIDIA NVML, AMD ADL, and Intel IGCL. The corresponding vendor graphics driver must
   be installed; vendor DLLs are not bundled. When the vendor API is unavailable, usage falls back to
   Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
-- **CPU**: CPU temperature, power, and fan work on AMD Ryzen + Nuvoton NCT679x Super I/O
-  (see [`service/README.md`](service/README.md)). On Intel CPUs, values appear only with Core Temp
-  running; otherwise `—` is shown.
+- **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
+  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x Super I/O boards
+  (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.
 - Right-placement room making downloads `Taskbar.pdb` from the Microsoft symbol server on first run

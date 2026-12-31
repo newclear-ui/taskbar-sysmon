@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.1.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.1.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.2.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.2.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -33,7 +33,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **Tray icon** — Settings window, About window, restart widget, exit
 - **Language** — Korean / English (Settings window, About window, tray menu)
 - **Sensors**
-  - CPU temperature, package power, fan RPM: elevated sensor service + PawnIO (no Core Temp required)
+  - CPU temperature, package power, fan RPM: elevated sensor service + PawnIO — native AMD Ryzen (SMN/RAPL) and Intel Core (MSR/RAPL) support (no Core Temp required)
   - CPU usage and clock: Windows performance counters
   - GPU temperature, usage, clock, power, fan: NVIDIA NVML / AMD ADL / Intel IGCL
   - For AMD/Intel GPUs where the vendor API provides no reading, usage falls back to Windows GPU Engine counters (PDH)
@@ -100,9 +100,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **GPU**: supports NVIDIA NVML, AMD ADL, and Intel IGCL. The corresponding vendor graphics driver must
   be installed; vendor DLLs are not bundled. When the vendor API is unavailable, usage falls back to
   Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
-- **CPU**: CPU temperature, power, and fan work on AMD Ryzen + Nuvoton NCT679x Super I/O
-  (see [`service/README.md`](service/README.md)). On Intel CPUs, values appear only with Core Temp
-  running; otherwise `—` is shown.
+- **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
+  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x Super I/O boards
+  (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.
 - Right-placement room making downloads `Taskbar.pdb` from the Microsoft symbol server on first run
