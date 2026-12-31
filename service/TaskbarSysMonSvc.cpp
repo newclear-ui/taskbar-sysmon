@@ -1044,6 +1044,45 @@ bool TryInitDellSmm() {
     return false;
 }
 
+// ---- HP Omen / Victus ACPI EC provider ------------------------------------
+bool TryInitHpOmenEc() {
+    if (!g_tpEcMutex) g_tpEcMutex = OpenNamedMutex(L"Access_EC");
+    if (!g_tpEc.h) {
+        std::vector<unsigned char> blob;
+        if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\LpcACPIEC.bin", blob)) {
+            Log("laptop: LpcACPIEC.bin missing");
+            return false;
+        }
+        if (!g_tpEc.Open(blob)) {
+            Log("laptop: could not open LpcACPIEC.bin");
+            return false;
+        }
+    }
+    g_tpEcCtrlPort = 0x66;
+    g_tpEcDataPort = 0x62;
+    uint8_t b0 = 0, b1 = 0;
+    bool ok = false;
+    {
+        ScopedLock lock(g_tpEcMutex);
+        ok = TpEcReadByteLocked(0xB0, &b0) && TpEcReadByteLocked(0xB1, &b1);
+    }
+    if (!ok) {
+        Log("laptop: HpOmenEc EC read failed");
+        g_tpEc.Close();
+        return false;
+    }
+    int rpm = (int)b0 | ((int)b1 << 8);
+    if (rpm > 20000) rpm = ((int)b0 << 8) | (int)b1;
+    if (rpm < 0 || rpm > 20000) {
+        Log("laptop: HpOmenEc invalid RPM (%d,%d)", b0, b1);
+        g_tpEc.Close();
+        return false;
+    }
+    g_laptopProvider = L"HpOmenEc";
+    Log("laptop provider=HpOmenEc fan=%dRPM", rpm);
+    return true;
+}
+
 int ReadLaptopFanRpm(int* outIndex) {
     if (!g_laptopFanReady) return -1;
     if (g_laptopProvider == L"ThinkPadEc") {
@@ -1070,6 +1109,21 @@ int ReadLaptopFanRpm(int* outIndex) {
         if (ok1 && r1 > 0) { if (outIndex) *outIndex = 1; return r1; }
         if (outIndex) *outIndex = ok0 ? 0 : 1;
         return 0;
+    }
+    if (g_laptopProvider == L"HpOmenEc") {
+        if (!g_tpEc.h) return -1;
+        uint8_t b0 = 0, b1 = 0;
+        bool ok = false;
+        {
+            ScopedLock lock(g_tpEcMutex);
+            ok = TpEcReadByteLocked(0xB0, &b0) && TpEcReadByteLocked(0xB1, &b1);
+        }
+        if (!ok) return -1;
+        int rpm = (int)b0 | ((int)b1 << 8);
+        if (rpm > 20000) rpm = ((int)b0 << 8) | (int)b1;
+        if (rpm < 0 || rpm > 20000) return -1;
+        if (outIndex) *outIndex = 0;
+        return rpm;
     }
     if (g_laptopProvider == L"LenovoLegionWmi" || g_laptopProvider == L"AsusWmi") {
         if (!g_wmiSvc) return -1;
@@ -1101,12 +1155,16 @@ void InitLaptopFanProvider() {
     bool thinkpad = lenovo && all.find(L"THINKPAD") != std::wstring::npos;
     bool asus = all.find(L"ASUS") != std::wstring::npos || all.find(L"ASUSTEK") != std::wstring::npos;
     bool dell = all.find(L"DELL") != std::wstring::npos;
+    bool hp = (all.find(L"HEWLETT") != std::wstring::npos || all.find(L" HP") != std::wstring::npos ||
+               all.find(L"HP ") != std::wstring::npos) &&
+              (all.find(L"OMEN") != std::wstring::npos || all.find(L"VICTUS") != std::wstring::npos);
 
     auto tryByName = [&](const std::wstring& name) -> bool {
         if (name == L"ThinkPadEc" && thinkpad) return TryInitThinkPadEc();
         if (name == L"LenovoLegionWmi" && lenovo && !thinkpad) return TryInitLenovoLegionWmi();
         if (name == L"AsusWmi" && asus) return TryInitAsusWmi();
         if (name == L"DellSmm" && dell) return TryInitDellSmm();
+        if (name == L"HpOmenEc" && hp) return TryInitHpOmenEc();
         return false;
     };
     auto saveCache = [&]() {
@@ -1137,6 +1195,7 @@ void InitLaptopFanProvider() {
     if (lenovo && !thinkpad && TryInitLenovoLegionWmi()) { saveCache(); Log("laptop provider=LenovoLegionWmi (detected and saved)"); return; }
     if (asus && TryInitAsusWmi()) { saveCache(); Log("laptop provider=AsusWmi (detected and saved)"); return; }
     if (dell && TryInitDellSmm()) { saveCache(); Log("laptop provider=DellSmm (detected and saved)"); return; }
+    if (hp && TryInitHpOmenEc()) { saveCache(); Log("laptop provider=HpOmenEc (detected and saved)"); return; }
 
     Log("laptop provider=none (vendor=%ls product=%ls)", info.vendor.c_str(), info.product.c_str());
 }

@@ -17,7 +17,7 @@ PawnIO 드라이버는 Administrators/SYSTEM만 열 수 있기 때문에, 일반
 | CPU 온도 (°C) — Intel | MSR `0x1B1` (PACKAGE_THERM_STATUS) / `0x19C` (THERM_STATUS) DTS, TjMax는 `0x1A2` (TEMPERATURE_TARGET) | `IntelMSR.bin` |
 | CPU 패키지 전력 (W) — Intel | RAPL MSR `0x606` (POWER_UNIT) + `0x611` (PKG_ENERGY_STATUS) 델타 | `IntelMSR.bin` |
 | CPU 팬 (RPM) | Super I/O Nuvoton NCT679x 13비트 tach (bank 4) / ITE IT87xx 16비트 tach / Fintek F718xx 16비트 tach — 슬롯 0(0x2E)/1(0x4E) 자동 탐색 (AMD/Intel 공통) | `LpcIO.bin` |
-| 노트북 CPU 팬 (RPM) | Lenovo ThinkPad EC 읽기 전용 (`0x84/0x85`, EC 보조창 0x1600 또는 0x62/0x66) — 초기 감지 후 프로바이더 캐시 | `LpcThinkpadEC.bin`, `LpcACPIEC.bin` |
+| 노트북 CPU 팬 (RPM) | 벤더별 프로바이더: ThinkPad EC(`0x84/0x85`), Lenovo Legion WMI, ASUS ATKACPI WMI, Dell SMM, HP Omen EC(`0xB0/0xB1`) — 감지 결과 캐시 | `LpcThinkpadEC.bin`, `LpcACPIEC.bin`, `DellSMM.bin` |
 
 - CPU 벤더는 CPUID로 자동 판별하며, AMD는 `AMDFamily17.bin`, Intel은 `IntelMSR.bin`을 로드합니다.
   Core Temp는 설치하거나 사용하지 않습니다.
@@ -97,19 +97,25 @@ DACL: `SYSTEM`/`Administrators` 전체, `Authenticated Users` 읽기(`GR`).
 - **Winbond (legacy W836xx)** — 공식 W83627DHG-P 데이터시트: <https://www.nuvoton.com/resource-files/DA00-WW83627DHG-P.pdf>
   - 레거시 8비트 bank 방식 tach라 현재 미구현. 지원 예정 시 위 데이터시트와 Linux `w83627hf`/LHM `W836XX.cs` 기준으로 추가 예정
 
-- **노트북 프로바이더 (v0.1.5 이후)**
+- **노트북 프로바이더**
   - 서비스 시작 시 SMBIOS 레지스트리(`HKLM\HARDWARE\DESCRIPTION\System\BIOS`)에서 제조사·모델을 읽고 로그에 기록
-  - 현재 구현: **Lenovo ThinkPad EC**, **Lenovo Legion WMI**, **ASUS ATKACPI WMI**, **Dell SMM**
+  - 현재 구현: **Lenovo ThinkPad EC**, **Lenovo Legion WMI**, **ASUS ATKACPI WMI**, **Dell SMM**, **HP Omen/Victus EC**
   - 벤더 매칭은 SMBIOS 제조사/모델 문자열 기준이며, ThinkPad는 `LENOVO`+`THINKPAD` 동시 매칭
   - 처음 감지에 성공하면 레지스트리 `HKLM\SOFTWARE\TaskbarSysMon`의 `LaptopVendor` / `LaptopProduct` / `LaptopFanProvider`에 저장하고, 다음 시작 시 같은 모델이면 캐시된 프로바이더를 바로 사용
   - 캐시된 프로바이더가 실패하면 자동으로 다시 감지
   - EC는 읽기 전용만 수행하며 `Access_EC` 뮤텍스를 사용. WMI 프로바이더는 읽기 전용 메서드만 호출
   - 구현 세부:
-    - `ThinkPadEc`: EC `0x84/0x85` 읽기 전용
+    - `ThinkPadEc`: EC `0x84/0x85` 읽기 전용 (`LpcThinkpadEC.bin`, 실패 시 `LpcACPIEC.bin`)
     - `LenovoLegionWmi`: `ROOT\WMI` `LENOVO_FAN_METHOD.Fan_GetCurrentFanSpeed(FanID=0)`
     - `AsusWmi`: `ROOT\WMI` `AsusAtkWmi_WMNB.DSTS(0x00110013/0x00110014)` → 하위 16비트 × 100 RPM, presence bit `0x10000`
     - `DellSmm`: PawnIO `DellSMM.bin` `ioctl_query_smm` (`GET_SPEED 0x02a3`, fan 0/1)
-  - 추가 벤더(MSI EC, HP, Acer, Razer, Clevo 등)는 동일한 프로바이더 구조에 순차 추가 예정
+    - `HpOmenEc`: PawnIO `LpcACPIEC.bin` EC `0xB0/0xB1` 16비트 RPM (문자열 `OMEN`/`VICTUS` 매칭)
+  - **지원 보류 중인 벤더 (추측 구현하지 않음)**
+    - **MSI EC**: 모델별 EC 레지스터 맵이 달라 일반화 불가. 잘못된 EC 접근은 팬·전원·충전 상태에 영향을 줄 수 있음
+    - **Acer WMI**: `AcerGamingFunction.GetGamingFanSpeed`가 RPM이 아닌 **팬 속도 %**만 제공해 현재 RPM 기반 공유 메모리 형식과 불일치. WMI 메서드/채널 검증도 필요
+    - **Razer HID**: HID feature report 기반 프로토콜로 읽기처럼 보여도 EC/펌웨어 상태를 변경할 수 있음. 실제 기기에서 프로토콜 검증 필요
+    - **Clevo / TongFang EC**: NBFC 모델별 EC 테이블 의존도가 높고 페이지/채널 선택에 EC 쓰기가 필요한 경우가 있어 추측 구현 시 위험
+    - 위 4개는 모델별 레지스트리·프로토콜 자료와 실기 검증이 확보되기 전까지 활성화하지 않음. 해당 벤더는 `laptop provider=none`으로 로그를 남기고 기존 Super I/O 폴백을 사용합니다.
 
 ## 라이선스
 

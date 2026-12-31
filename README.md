@@ -118,6 +118,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **CPU**: CPU 온도·전력을 AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)에서 네이티브로 읽습니다.
   팬 RPM은 Nuvoton NCT679x / ITE IT87xx / Fintek F718xx 계열 Super I/O와 ThinkPad EC에서 읽으며, 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로
   제외됩니다. Core Temp는 설치하거나 사용하지 않습니다.
+  - 노트북 팬은 ThinkPad EC, Lenovo Legion WMI, ASUS ATKACPI WMI, Dell SMM, HP Omen/Victus EC까지 지원합니다.
+  - MSI EC, Acer WMI, Razer HID, Clevo/TongFang EC는 모델별 EC 맵·프로토콜 검증이 필요해 현재 지원 보류 중이며, 추측 구현하지 않습니다. 자세한 내용은 [`service/README.md`](service/README.md)를 참고하세요.
   지원 환경은 [`service/README.md`](service/README.md)를 참고하세요.
 - PawnIO가 설치되어 있지 않으면 설치 프로그램/포터블에 포함된 공식 `PawnIO_setup.exe` 2.2.0을
   자동 실행합니다.
@@ -260,6 +262,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
   Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards and ThinkPad EC; if no fan
   sensor is available, the fan item is automatically removed from the display
+  - Laptop fan providers implemented: ThinkPad EC, Lenovo Legion WMI, ASUS ATKACPI WMI, Dell SMM, and HP Omen/Victus EC.
+  - MSI EC, Acer WMI, Razer HID, and Clevo/TongFang EC are currently unsupported pending model-specific EC maps/protocol verification; they are not implemented by guessing. See [`service/README.md`](service/README.md) for details.
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.

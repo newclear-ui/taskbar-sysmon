@@ -116,6 +116,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
   Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O boards and ThinkPad EC; if no fan
   sensor is available, the fan item is automatically removed from the display
+  - Laptop fan providers implemented: ThinkPad EC, Lenovo Legion WMI, ASUS ATKACPI WMI, Dell SMM, and HP Omen/Victus EC.
+  - MSI EC, Acer WMI, Razer HID, and Clevo/TongFang EC are currently unsupported pending model-specific EC maps/protocol verification; they are not implemented by guessing. See [`service/README.md`](service/README.md) for details.
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.
