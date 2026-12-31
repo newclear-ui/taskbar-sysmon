@@ -1,4 +1,4 @@
-[한국어](README.md) | English
+[한국어](README.md#한국어) | English
 
 # Taskbar SysMon
 
@@ -11,12 +11,15 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.0.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.0.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.1.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.1.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
-- NVIDIA graphics driver is required for GPU status: <https://www.nvidia.com/drivers/>
-- PawnIO driver: <https://github.com/namazso/PawnIO.Setup>
+- GPU sensors use the installed graphics driver's API:
+  - NVIDIA: <https://www.nvidia.com/drivers/>
+  - AMD: <https://www.amd.com/en/support>
+  - Intel: <https://www.intel.com/content/www/us/en/download-center/home.html>
+- CPU sensors (temperature, power, fan) require PawnIO, which is included in the installer/portable package: <https://github.com/namazso/PawnIO.Setup>
 
 ## Features
 
@@ -32,8 +35,9 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **Sensors**
   - CPU temperature, package power, fan RPM: elevated sensor service + PawnIO (no Core Temp required)
   - CPU usage and clock: Windows performance counters
-  - GPU temperature, usage, clock, power, fan: NVIDIA NVML
-  - The GPU row is hidden automatically when no NVIDIA GPU is present
+  - GPU temperature, usage, clock, power, fan: NVIDIA NVML / AMD ADL / Intel IGCL
+  - For AMD/Intel GPUs where the vendor API provides no reading, usage falls back to Windows GPU Engine counters (PDH)
+  - The GPU row is hidden automatically when no supported GPU/metric is available
 - **Low overhead** — updates every second, redraws only when values change
 
 ## Screenshots
@@ -93,9 +97,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ## Notes
 
 - Windows 11 x64 only.
-- CPU temperature, power, and fan are read through the PawnIO sensor service. See [`service/README.md`](service/README.md) for supported environments.
-- If PawnIO is not installed, the installer and portable package automatically run the bundled official `PawnIO_setup.exe` 2.2.0. URL: <https://github.com/namazso/PawnIO.Setup>
-- If an NVIDIA GPU is present the GPU row is shown; otherwise it is hidden automatically. GPU status requires the NVIDIA graphics driver: <https://www.nvidia.com/drivers/>
+- **GPU**: supports NVIDIA NVML, AMD ADL, and Intel IGCL. The corresponding vendor graphics driver must
+  be installed; vendor DLLs are not bundled. When the vendor API is unavailable, usage falls back to
+  Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
+- **CPU**: CPU temperature, power, and fan work on AMD Ryzen + Nuvoton NCT679x Super I/O
+  (see [`service/README.md`](service/README.md)). On Intel CPUs, values appear only with Core Temp
+  running; otherwise `—` is shown.
+- If PawnIO is not installed, the installer and portable package automatically run the bundled official
+  `PawnIO_setup.exe` 2.2.0.
 - Right-placement room making downloads `Taskbar.pdb` from the Microsoft symbol server on first run
   (or after Windows Update) and caches it in `%LOCALAPPDATA%\TaskbarSysMon\symbols`.
   (No user data is uploaded; if symbols cannot be resolved, the capsule is shown on the right only when space is available and otherwise falls back to the left.)
@@ -106,3 +115,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - `native/`, `service/`: MIT
 - `service/modules/AMDFamily17.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
 - PawnIO driver: GPL-2.0 (official `PawnIO_setup.exe` 2.2.0 bundled in the installer and portable package; source: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
+- Intel IGCL header declarations: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)

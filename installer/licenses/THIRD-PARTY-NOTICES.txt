@@ -23,6 +23,16 @@ Taskbar SysMon (native/, service/) is licensed under the MIT License.
    Source code: https://github.com/namazso/PawnIO.Modules
    The unmodified module files are loaded at runtime from the modules folder.
 
-3) Visual C++ runtime
+3) GPU vendor APIs (not bundled)
+   Taskbar SysMon reads GPU telemetry at runtime from APIs provided by the
+   installed graphics driver:
+   - NVIDIA Management Library (nvml.dll)
+   - AMD Display Library (atiadlxx.dll)
+   - Intel Graphics Control Library (ControlLib.dll)
+   These vendor DLLs/drivers are not bundled or redistributed in this package.
+   The Intel Graphics Control Library header declarations used at build time
+   are covered by the Intel Software License Agreement (Intel-IGCL-License.txt).
+
+4) Visual C++ runtime
    Taskbar SysMon binaries statically link the MSVC runtime, so the
    Visual C++ Redistributable does not need to be installed separately.

@@ -1,11 +1,13 @@
-Taskbar SysMon Portable 0.1.0
+Taskbar SysMon Portable 0.1.1
 =============================
 
 Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
 
 - Tray icon: double-click for Settings, right-click for Settings / About / Restart widget / Exit.
 - The capsule appears in the Windows 11 taskbar (same DWM band, click-through).
-- GPU: temperature, usage, clock, power and fan work out of the box on NVIDIA GPUs (NVML).
+- GPU: temperature, usage, clock, power and fan are read from the installed graphics driver API:
+  NVIDIA (NVML), AMD (ADL) or Intel (IGCL). Vendor drivers/DLLs are not bundled. If the vendor API
+  provides no reading, Windows GPU Engine counters provide usage as a fallback.
 - CPU temperature, package power and CPU fan RPM need the sensor service (administrator):
   run Install-Sensors.cmd (accept UAC). It uses the bundled official PawnIO_setup.exe
   (PawnIO 2.2.0, redist folder) if PawnIO is missing and registers TaskbarSysMonSvc
@@ -24,7 +26,9 @@ Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
 
 - 트레이 아이콘: 왼쪽 더블클릭 = 설정, 우클릭 = 설정 / 소개 / 위젯 다시 시작 / 종료
 - 캡슐은 Windows 11 작업표시줄에 표시되며 클릭을 통과합니다.
-- GPU 온도·사용률·클럭·전력·팬은 NVIDIA GPU(NVML)에서 별도 설정 없이 동작합니다.
+- GPU 온도·사용률·클럭·전력·팬은 설치된 그래픽 드라이버 API에서 읽습니다:
+  NVIDIA(NVML), AMD(ADL), Intel(IGCL). 벤더 드라이버/DLL은 포함되지 않습니다.
+  벤더 API가 값을 주지 않으면 Windows GPU Engine 카운터로 사용률을 표시합니다.
 - CPU 온도·패키지 전력·CPU 팬 RPM은 센서 서비스(관리자)가 필요합니다.
   Install-Sensors.cmd를 실행해 UAC를 허용하세요. PawnIO가 없으면 redist 폴더에 포함된
   공식 PawnIO_setup.exe(PawnIO 2.2.0)로 자동 설치하고 이 폴더 경로로 TaskbarSysMonSvc
@@ -42,3 +46,4 @@ License
 - service/modules/AMDFamily17.bin, LpcIO.bin: PawnIO.Modules (LGPL-2.1-or-later, see modules/COPYING)
 - PawnIO driver: GPL-2.0 (official PawnIO_setup.exe 2.2.0 bundled in redist\; source https://github.com/namazso/PawnIO)
 - License texts are included in the redist\ folder.
+

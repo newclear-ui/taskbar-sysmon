@@ -3,7 +3,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1 -SkipBuild
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.1',
     [string]$Configuration = 'Release',
     [switch]$SkipBuild,
     [string]$InnoSetupPath = ''
@@ -84,6 +84,7 @@ Copy-Item (Join-Path $root 'service\modules\LpcIO.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\COPYING') $stageModules -Force
 Copy-Item $pawnioExe $stageRedist -Force
 Copy-Item (Join-Path $PSScriptRoot 'licenses\PawnIO-GPL-2.0.txt') $stageRedist -Force
+Copy-Item (Join-Path $PSScriptRoot 'licenses\Intel-IGCL-License.txt') $stageRedist -Force
 Copy-Item (Join-Path $PSScriptRoot 'licenses\THIRD-PARTY-NOTICES.txt') $stageRedist -Force
 Copy-Item (Join-Path $PSScriptRoot 'runtime.ps1') $stageTools -Force
 Copy-Item (Join-Path $PSScriptRoot 'portable\sensors-elevate.ps1') $stageTools -Force

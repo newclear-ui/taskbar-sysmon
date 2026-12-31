@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TaskbarSysMonV2 VERSION 0.1.0 LANGUAGES CXX RC)
+project(TaskbarSysMonV2 VERSION 0.1.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ target_compile_definitions(TaskbarSysMonV2Bootstrap PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonV2Bootstrap PRIVATE ${COMMON_OPTS})
 
 # Native port of the Windhawk mod widget (loaded by the bootstrap inside explorer.exe).
-add_library(TaskbarSysMonV2Widget SHARED widget/TaskbarSysMonWidget.cpp widget/TaskbarXaml.cpp)
+add_library(TaskbarSysMonV2Widget SHARED widget/TaskbarSysMonWidget.cpp widget/TaskbarXaml.cpp widget/GpuVendorBackends.cpp)
 target_compile_definitions(TaskbarSysMonV2Widget PRIVATE ${COMMON_DEFS} _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 target_compile_options(TaskbarSysMonV2Widget PRIVATE ${COMMON_OPTS} /EHsc)
 file(GLOB _cppwinrt_dirs "C:/Program Files (x86)/Windows Kits/10/Include/*/cppwinrt")

@@ -17,7 +17,8 @@ v2는 v1(Windhawk 모드, [`../windhawk/`](../windhawk/README.md))의 기능을 
 
 공통 센서 서비스 [`../service/`](../service/README.md)(`TaskbarSysMonSvc` + PawnIO)를 v1과
 동일하게 사용합니다. v2 위젯은 `Global\TaskbarSysMonSensors_v1` 공유 메모리에서 CPU 온도·전력·팬 RPM을
-읽고, GPU는 NVML, CPU 사용률은 `GetSystemTimes`, 클럭은 Core Temp/PDH를 사용합니다.
+읽고, GPU는 NVIDIA NVML / AMD ADL / Intel IGCL(`widget/GpuVendorBackends.*`, 없으면 Windows GPU Engine 카운터로 사용률 폴백),
+CPU 사용률은 `GetSystemTimes`, 클럭은 Core Temp/PDH를 사용합니다.
 
 ```
 explorer.exe (셸, 같은 사용자 권한)
@@ -175,10 +176,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 ## 제한
 
-- v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창. CPU 센서는 AMD Ryzen +
-  Nuvoton NCT679x 기준, AMD/Intel GPU 센서는 미구현.
-  - NVIDIA GPU가 없는 시스템(예: 5600G iGPU)에서는 GPU 행을 자동으로 숨깁니다. AMD/Intel GPU 지표를
-    표시하려면 ADL/IGCL 백엔드 구현이 필요합니다.
+- v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창. CPU 센서(온도·전력·팬)는
+  AMD Ryzen + Nuvoton NCT679x 기준입니다.
+  - GPU는 NVIDIA NVML / AMD ADL / Intel IGCL을 지원합니다. 각 제조사 그래픽 드라이버가 설치되어 있어야
+    하며, 벤더 API가 값을 주지 않으면 Windows GPU Engine 카운터(PDH)로 사용률을 표시합니다.
+    표시할 지표가 전혀 없으면 GPU 행을 자동으로 숨깁니다.
 - v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하는 방식이라 일부 보안 소프트웨어/정책 환경에서는
   차단될 수 있습니다. (파일은 `C:\Program Files\TaskbarSysMon\v2\`; 처음 한 번 Microsoft 기호 서버에서
   `Taskbar.pdb`만 내려받으며 사용자 데이터는 전송하지 않음)

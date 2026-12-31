@@ -27,6 +27,7 @@
 #include <uiautomationclient.h>
 #include <tlhelp32.h>
 #include "TaskbarXaml.h"
+#include "GpuVendorBackends.h"
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +37,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -882,6 +884,86 @@ inline uint32_t ReadU32(const unsigned char* p, size_t off) {
     return v;
 }
 
+// Vendor-neutral fallback GPU utilization using Windows' GPU Engine PDH
+// counters (works for AMD / Intel / NVIDIA with WDDM 2.0+ drivers). Used only
+// when the selected vendor backend does not provide a load value.
+class GpuUsagePdh {
+public:
+    ~GpuUsagePdh() { Unload(); }
+
+    void Unload() {
+        if (query_) {
+            PdhCloseQuery(query_);
+            query_ = nullptr;
+        }
+        counter_ = nullptr;
+        initialized_ = false;
+    }
+
+    bool Poll(uint64_t luidKey, double* outLoad) {
+        if (!Ensure()) return false;
+        if (PdhCollectQueryData(query_) != ERROR_SUCCESS) return false;
+
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            DWORD size = 0;
+            DWORD count = 0;
+            PDH_STATUS st = PdhGetFormattedCounterArrayW(counter_, PDH_FMT_DOUBLE, &size, &count, nullptr);
+            if (st != static_cast<PDH_STATUS>(PDH_MORE_DATA) || size == 0 || count == 0) return false;
+            std::vector<BYTE> buf(size);
+            PDH_FMT_COUNTERVALUE_ITEM_W* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+            st = PdhGetFormattedCounterArrayW(counter_, PDH_FMT_DOUBLE, &size, &count, items);
+            if (st == static_cast<PDH_STATUS>(PDH_MORE_DATA)) continue;
+            if (st != ERROR_SUCCESS) return false;
+
+            std::map<std::wstring, double> perEngine;
+            for (DWORD i = 0; i < count; ++i) {
+                PDH_FMT_COUNTERVALUE& fv = items[i].FmtValue;
+                if (fv.CStatus != PDH_CSTATUS_VALID_DATA && fv.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                const wchar_t* name = items[i].szName;
+                if (!name) continue;
+                const wchar_t* p = wcsstr(name, L"luid_0x");
+                if (!p) continue;
+                unsigned int hi = 0, lo = 0;
+                if (swscanf_s(p, L"luid_0x%x_0x%x", &hi, &lo) != 2) continue;
+                uint64_t key = (static_cast<uint64_t>(hi) << 32) | static_cast<uint64_t>(lo);
+                if (key != luidKey) continue;
+                double v = fv.doubleValue;
+                if (!std::isfinite(v) || v < 0.0) continue;
+                perEngine[std::wstring(p)] += v;
+            }
+            if (perEngine.empty()) return false;
+            double best = 0.0;
+            for (const auto& kv : perEngine) {
+                if (kv.second > best) best = kv.second;
+            }
+            if (outLoad) *outLoad = std::min(100.0, std::max(0.0, best));
+            return true;
+        }
+        return false;
+    }
+
+private:
+    bool Ensure() {
+        if (initialized_) return counter_ != nullptr;
+        initialized_ = true;
+        if (PdhOpenQueryW(nullptr, 0, &query_) != ERROR_SUCCESS) {
+            query_ = nullptr;
+            return false;
+        }
+        if (PdhAddEnglishCounterW(query_, L"\\GPU Engine(*)\\Utilization Percentage", 0, &counter_) != ERROR_SUCCESS) {
+            PdhCloseQuery(query_);
+            query_ = nullptr;
+            counter_ = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    PDH_HQUERY query_ = nullptr;
+    PDH_HCOUNTER counter_ = nullptr;
+    bool initialized_ = false;
+};
+
 struct ProcPowerInfo {
     ULONG Number;
     ULONG MaxMhz;
@@ -929,14 +1011,24 @@ private:
 
         DeviceMetrics gpu;
         sensors::NvmlApi nvml;
+        gpuvendor::AmdBackend amd;
+        gpuvendor::IntelBackend intel;
+        sensors::GpuUsagePdh gpuUsage;
         std::vector<GpuSummary> gpus;
         std::vector<sensors::nvmlDevice_t> handles;
+        std::vector<int> amdIndices;
+        std::vector<void*> intelHandles;
+        std::vector<uint64_t> adapterLuidKeys;
         int selected = -1;
+        bool gpuMetricsLogged = false;
 
         ~Impl() {
             if (pdhQuery) PdhCloseQuery(pdhQuery);
             ReleaseCoreTemp();
             nvml.Unload();
+            amd.Shutdown();
+            intel.Shutdown();
+            gpuUsage.Unload();
         }
 
         void ReleaseCoreTemp() {
@@ -1124,6 +1216,10 @@ private:
             int oldIdx = selected;
             gpus.clear();
             handles.clear();
+            amdIndices.clear();
+            intelHandles.clear();
+            adapterLuidKeys.clear();
+            gpuMetricsLogged = false;
 
             if (nvml.Load()) {
                 unsigned int count = 0;
@@ -1146,10 +1242,93 @@ private:
                         g.vendor = L"NVIDIA";
                         gpus.push_back(g);
                         handles.push_back(h);
+                        amdIndices.push_back(-1);
+                        intelHandles.push_back(nullptr);
+                        adapterLuidKeys.push_back(0);
                     }
                 }
             }
 
+            // Discover optional AMD (ADL) and Intel (IGCL) backends. Both are
+            // skipped silently when the corresponding driver is not installed.
+            amd.Refresh();
+            intel.Refresh();
+            const auto& amdAdapters = amd.Adapters();
+            const auto& intelAdapters = intel.Adapters();
+            std::vector<bool> amdUsed(amdAdapters.size(), false);
+            std::vector<bool> intelUsed(intelAdapters.size(), false);
+
+            auto matchAmd = [&](const DXGI_ADAPTER_DESC1& d) -> int {
+                int best = -1;
+                int bestScore = 0;
+                for (size_t i = 0; i < amdAdapters.size(); ++i) {
+                    if (amdUsed[i]) continue;
+                    const auto& a = amdAdapters[i];
+                    int score = 0;
+                    if (a.deviceId != 0 && a.deviceId == (d.DeviceId & 0xFFFFu)) score += 2;
+                    if (!a.name.empty()) {
+                        if (_wcsicmp(a.name.c_str(), d.Description) == 0) score += 4;
+                        else if (d.Description && wcsstr(d.Description, a.name.c_str()) != nullptr) score += 1;
+                    }
+                    if (score > 0 && score > bestScore) {
+                        bestScore = score;
+                        best = static_cast<int>(i);
+                    }
+                }
+                if (best < 0) {
+                    for (size_t i = 0; i < amdAdapters.size(); ++i) {
+                        if (!amdUsed[i] && amdAdapters[i].deviceId == 0) {
+                            best = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                }
+                if (best >= 0) {
+                    amdUsed[static_cast<size_t>(best)] = true;
+                    return amdAdapters[static_cast<size_t>(best)].adlIndex;
+                }
+                return -1;
+            };
+
+            auto matchIntel = [&](const DXGI_ADAPTER_DESC1& d) -> void* {
+                int best = -1;
+                int bestScore = 0;
+                for (size_t i = 0; i < intelAdapters.size(); ++i) {
+                    if (intelUsed[i]) continue;
+                    const auto& a = intelAdapters[i];
+                    int score = 0;
+                    if (a.deviceId != 0 && a.deviceId == (d.DeviceId & 0xFFFFu)) score += 2;
+                    if (!a.name.empty()) {
+                        if (_wcsicmp(a.name.c_str(), d.Description) == 0) score += 4;
+                        else if (d.Description && wcsstr(d.Description, a.name.c_str()) != nullptr) score += 1;
+                    }
+                    if (score > 0 && score > bestScore) {
+                        bestScore = score;
+                        best = static_cast<int>(i);
+                    }
+                }
+                if (best < 0) {
+                    for (size_t i = 0; i < intelAdapters.size(); ++i) {
+                        if (!intelUsed[i] && intelAdapters[i].deviceId == 0) {
+                            best = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                }
+                if (best >= 0) {
+                    intelUsed[static_cast<size_t>(best)] = true;
+                    return intelAdapters[static_cast<size_t>(best)].handle;
+                }
+                return nullptr;
+            };
+
+            struct SeenAdapter {
+                uint32_t vendor;
+                uint32_t device;
+                uint32_t subsys;
+                std::wstring name;
+            };
+            std::vector<SeenAdapter> seenDxgi;
             IDXGIFactory1* factory = nullptr;
             if (SUCCEEDED(CreateDXGIFactory1(kIID_IDXGIFactory1, reinterpret_cast<void**>(&factory))) && factory) {
                 for (UINT i = 0;; ++i) {
@@ -1164,17 +1343,59 @@ private:
                                 wchar_t key[64];
                                 swprintf(key, 64, L"dxgi:%08X:%08X", d.AdapterLuid.HighPart, d.AdapterLuid.LowPart);
                                 g.key = key;
-                                if (d.VendorId == 0x1002) g.vendor = L"AMD";
-                                else if (d.VendorId == 0x8086) g.vendor = L"Intel";
-                                else g.vendor = L"Other";
+                                int adlIdx = -1;
+                                void* igcl = nullptr;
+                                if (d.VendorId == 0x1002) {
+                                    g.vendor = L"AMD";
+                                    adlIdx = matchAmd(d);
+                                } else if (d.VendorId == 0x8086) {
+                                    g.vendor = L"Intel";
+                                    igcl = matchIntel(d);
+                                } else {
+                                    g.vendor = L"Other";
+                                }
+                                // Remote Desktop / indirect display sessions can expose
+                                // the same physical GPU as a second DXGI adapter with a
+                                // different LUID. Skip such clones when no matching
+                                // physical backend adapter remains.
+                                bool duplicate = false;
+                                for (const auto& s : seenDxgi) {
+                                    if (s.vendor == d.VendorId && s.device == (d.DeviceId & 0xFFFFu) &&
+                                        s.subsys == d.SubSysId && s.name == g.name) {
+                                        duplicate = true;
+                                        break;
+                                    }
+                                }
+                                bool matched = (adlIdx >= 0 || igcl != nullptr);
+                                if (duplicate && !matched) {
+                                    ad->Release();
+                                    continue;
+                                }
+                                seenDxgi.push_back(SeenAdapter{d.VendorId, d.DeviceId & 0xFFFFu, d.SubSysId, g.name});
                                 gpus.push_back(g);
                                 handles.push_back(nullptr);
+                                amdIndices.push_back(adlIdx);
+                                intelHandles.push_back(igcl);
+                                adapterLuidKeys.push_back(
+                                    (static_cast<uint64_t>(static_cast<uint32_t>(d.AdapterLuid.HighPart)) << 32) |
+                                    static_cast<uint32_t>(d.AdapterLuid.LowPart));
                             }
                         }
                     }
                     ad->Release();
                 }
                 factory->Release();
+            }
+
+            V2Log(L"GPU backends: NVML=%d ADL=%d/%d IGCL=%d/%d DXGI-entries=%d",
+                  nvml.ok ? 1 : 0, amd.Loaded() ? 1 : 0, static_cast<int>(amdAdapters.size()),
+                  intel.Loaded() ? 1 : 0, static_cast<int>(intelAdapters.size()),
+                  static_cast<int>(gpus.size()));
+            for (size_t i = 0; i < gpus.size(); ++i) {
+                V2Log(L"GPU[%d] vendor=%ls name=%ls nvml=%d amdIdx=%d intel=%d", static_cast<int>(i),
+                      gpus[i].vendor.c_str(), gpus[i].name.c_str(), handles[i] ? 1 : 0,
+                      i < amdIndices.size() ? amdIndices[i] : -1,
+                      (i < intelHandles.size() && intelHandles[i]) ? 1 : 0);
             }
 
             if (gpus.empty()) {
@@ -1193,6 +1414,7 @@ private:
         }
 
         void SelectGpu(const std::wstring& key, int fallbackIndex) {
+            gpuMetricsLogged = false;
             int chosen = -1;
             if (!key.empty()) {
                 for (int i = 0; i < static_cast<int>(gpus.size()); ++i) {
@@ -1212,7 +1434,74 @@ private:
             gpu.fanIsPercent = true;
             gpu.tempLimit = 85.0;
             sensors::nvmlDevice_t h = handles[selected];
-            if (!h) return;
+            if (!h) {
+                gpuvendor::Telemetry t;
+                bool ok = false;
+                if (static_cast<size_t>(selected) < amdIndices.size() && amdIndices[selected] >= 0) {
+                    ok = amd.Poll(amdIndices[selected], t);
+                } else if (static_cast<size_t>(selected) < intelHandles.size() && intelHandles[selected]) {
+                    ok = intel.Poll(intelHandles[selected], t);
+                }
+                if (!ok) {
+                    if (static_cast<size_t>(selected) < adapterLuidKeys.size() &&
+                        adapterLuidKeys[selected] != 0) {
+                        double pdhLoad = 0.0;
+                        if (gpuUsage.Poll(adapterLuidKeys[selected], &pdhLoad)) {
+                            gpu.hasLoad = true;
+                            gpu.load = pdhLoad;
+                        }
+                    }
+                    if (gpu.hasLoad && !gpuMetricsLogged) {
+                        gpuMetricsLogged = true;
+                        V2Log(L"GPU metrics selected idx=%d name=%ls (PDH fallback) load=%.1f",
+                              selected, gpu.name.c_str(), gpu.load);
+                    }
+                    return;
+                }
+                if (t.hasTemp) {
+                    gpu.hasTemp = true;
+                    gpu.temp = t.temp;
+                }
+                if (t.hasLoad) {
+                    gpu.hasLoad = true;
+                    gpu.load = t.load;
+                }
+                if (t.hasClock) {
+                    gpu.hasClock = true;
+                    gpu.clockGHz = t.clockGHz;
+                }
+                if (t.hasPower) {
+                    gpu.hasPower = true;
+                    gpu.power = t.power;
+                    gpu.powerLimit = t.powerLimit;
+                    gpu.powerLimitKnown = t.powerLimitKnown;
+                }
+                if (t.hasFan) {
+                    gpu.hasFan = true;
+                    gpu.fan = t.fan;
+                    gpu.fanIsPercent = t.fanIsPercent;
+                }
+                if (t.tempLimitKnown) {
+                    gpu.tempLimit = t.tempLimit;
+                    gpu.tempLimitKnown = true;
+                }
+                if (!gpu.hasLoad && static_cast<size_t>(selected) < adapterLuidKeys.size() &&
+                    adapterLuidKeys[selected] != 0) {
+                    double pdhLoad = 0.0;
+                    if (gpuUsage.Poll(adapterLuidKeys[selected], &pdhLoad)) {
+                        gpu.hasLoad = true;
+                        gpu.load = pdhLoad;
+                    }
+                }
+                if (!gpuMetricsLogged && (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan)) {
+                    gpuMetricsLogged = true;
+                    V2Log(L"GPU metrics selected idx=%d name=%ls temp=%d %.1f load=%d %.1f clock=%d %.3f power=%d %.1f fan=%d %.1f pct=%d",
+                          selected, gpu.name.c_str(), gpu.hasTemp ? 1 : 0, gpu.temp, gpu.hasLoad ? 1 : 0,
+                          gpu.load, gpu.hasClock ? 1 : 0, gpu.clockGHz, gpu.hasPower ? 1 : 0, gpu.power,
+                          gpu.hasFan ? 1 : 0, gpu.fan, gpu.fanIsPercent ? 1 : 0);
+                }
+                return;
+            }
             unsigned int t = 0;
             if (nvml.getTemperature(h, sensors::NVML_TEMPERATURE_GPU, &t) == sensors::NVML_SUCCESS && t < 200) {
                 gpu.hasTemp = true;

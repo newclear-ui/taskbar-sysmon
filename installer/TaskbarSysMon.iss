@@ -1,5 +1,5 @@
 ﻿; Taskbar SysMon installer script (Inno Setup 6+)
-#define AppVer "0.1.0"
+#define AppVer "0.1.1"
 #define AppName "Taskbar SysMon"
 #define AppPublisher "newclear-ui"
 #define AppURL "https://github.com/newclear-ui/taskbar-sysmon"
@@ -60,6 +60,7 @@ Source: "..\service\modules\LpcIO.bin"; DestDir: "{app}\modules"; Flags: ignorev
 Source: "..\service\modules\COPYING"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "vendor\PawnIO_setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion
 Source: "licenses\PawnIO-GPL-2.0.txt"; DestDir: "{app}\redist"; Flags: ignoreversion
+Source: "licenses\Intel-IGCL-License.txt"; DestDir: "{app}\redist"; Flags: ignoreversion
 Source: "licenses\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}\redist"; Flags: ignoreversion
 Source: "runtime.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\native\set-settings.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
@@ -115,3 +116,4 @@ begin
     exit;
   end;
 end;
+

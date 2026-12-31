@@ -1,8 +1,10 @@
-Taskbar SysMon 0.1.0
+Taskbar SysMon 0.1.1
 
 ■ 함께 설치되는 구성 요소
 - TaskbarSysMonV2 (agent / bootstrap / widget)
 - TaskbarSysMonSvc: CPU 온도·패키지 전력·CPU 팬 RPM 센서 서비스
+- GPU 센서: NVIDIA NVML / AMD ADL / Intel IGCL
+  (설치된 그래픽 드라이버의 API를 사용하며, 그래픽 드라이버 자체는 포함하지 않습니다.)
 - PawnIO 드라이버 (GPL-2.0): CPU 센서에 필요하며 이 설치 프로그램에 포함된
   공식 PawnIO_setup.exe 2.2.0이 자동으로 설치합니다.
   주소: https://github.com/namazso/PawnIO.Setup
@@ -10,9 +12,10 @@ Taskbar SysMon 0.1.0
 - PawnIO.Modules (LGPL-2.1-or-later): AMDFamily17.bin, LpcIO.bin
   소스: https://github.com/namazso/PawnIO.Modules
 
-■ 별도로 설치해야 하는 프로그램
-- NVIDIA 그래픽 드라이버 (GPU 모니터링용, NVIDIA GPU가 있을 때)
-  주소: https://www.nvidia.com/drivers/
+■ 그래픽 드라이버 (GPU 상태 표시에 필요)
+- NVIDIA: https://www.nvidia.com/drivers/
+- AMD: https://www.amd.com/en/support
+- Intel: https://www.intel.com/content/www/us/en/download-center/home.html
 
 ■ 참고
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
@@ -20,11 +23,13 @@ Taskbar SysMon 0.1.0
 - 라이선스 전문은 설치 폴더의 redist 폴더에 포함됩니다.
 
 ------------------------------------------------------------------------
-Taskbar SysMon 0.1.0 (English)
+Taskbar SysMon 0.1.1 (English)
 
 Bundled components
 - TaskbarSysMonV2 (agent / bootstrap / widget)
 - TaskbarSysMonSvc: CPU temperature, package power, CPU fan RPM sensor service
+- GPU sensors: NVIDIA NVML / AMD ADL / Intel IGCL
+  (uses the installed graphics driver's API; graphics drivers are not bundled)
 - PawnIO driver (GPL-2.0): required for CPU sensors and installed automatically by the
   bundled official PawnIO_setup.exe 2.2.0.
   URL: https://github.com/namazso/PawnIO.Setup
@@ -32,9 +37,10 @@ Bundled components
 - PawnIO.Modules (LGPL-2.1-or-later): AMDFamily17.bin, LpcIO.bin
   Source: https://github.com/namazso/PawnIO.Modules
 
-Programs to install separately
-- NVIDIA graphics driver (for GPU monitoring on NVIDIA GPUs)
-  URL: https://www.nvidia.com/drivers/
+Graphics drivers (required for GPU monitoring)
+- NVIDIA: https://www.nvidia.com/drivers/
+- AMD: https://www.amd.com/en/support
+- Intel: https://www.intel.com/content/www/us/en/download-center/home.html
 
 Notes
 - The Visual C++ Redistributable is not required (runtime is statically linked).
