@@ -12,4 +12,4 @@ add_executable(TaskbarSysMonSvc TaskbarSysMonSvc.cpp)
 target_compile_definitions(TaskbarSysMonSvc PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(TaskbarSysMonSvc PRIVATE /W3 /utf-8)
 
-target_link_libraries(TaskbarSysMonSvc PRIVATE advapi32 user32)
+target_link_libraries(TaskbarSysMonSvc PRIVATE advapi32 user32 wbemuuid ole32 oleaut32)

@@ -99,13 +99,20 @@ DACL: `SYSTEM`/`Administrators` 전체, `Authenticated Users` 읽기(`GR`).
 
 - **노트북 프로바이더 (v0.1.5 이후)**
   - 서비스 시작 시 SMBIOS 레지스트리(`HKLM\HARDWARE\DESCRIPTION\System\BIOS`)에서 제조사·모델을 읽고 로그에 기록
-  - 현재 구현: **Lenovo ThinkPad EC** (ThinkPad 문자열이 있는 Lenovo만 매칭)
+  - 현재 구현: **Lenovo ThinkPad EC**, **Lenovo Legion WMI**, **ASUS ATKACPI WMI**, **Dell SMM**
+  - 벤더 매칭은 SMBIOS 제조사/모델 문자열 기준이며, ThinkPad는 `LENOVO`+`THINKPAD` 동시 매칭
   - 처음 감지에 성공하면 레지스트리 `HKLM\SOFTWARE\TaskbarSysMon`의 `LaptopVendor` / `LaptopProduct` / `LaptopFanProvider`에 저장하고, 다음 시작 시 같은 모델이면 캐시된 프로바이더를 바로 사용
   - 캐시된 프로바이더가 실패하면 자동으로 다시 감지
-  - EC는 읽기 전용만 수행하며 `Access_EC` 뮤텍스를 사용. 추가 벤더(Lenovo Legion WMI, ASUS ATKACPI, MSI EC, HP, Dell, Acer, Razer, Clevo 등)는 동일한 프로바이더 구조에 순차 추가 예정
+  - EC는 읽기 전용만 수행하며 `Access_EC` 뮤텍스를 사용. WMI 프로바이더는 읽기 전용 메서드만 호출
+  - 구현 세부:
+    - `ThinkPadEc`: EC `0x84/0x85` 읽기 전용
+    - `LenovoLegionWmi`: `ROOT\WMI` `LENOVO_FAN_METHOD.Fan_GetCurrentFanSpeed(FanID=0)`
+    - `AsusWmi`: `ROOT\WMI` `AsusAtkWmi_WMNB.DSTS(0x00110013/0x00110014)` → 하위 16비트 × 100 RPM, presence bit `0x10000`
+    - `DellSmm`: PawnIO `DellSMM.bin` `ioctl_query_smm` (`GET_SPEED 0x02a3`, fan 0/1)
+  - 추가 벤더(MSI EC, HP, Acer, Razer, Clevo 등)는 동일한 프로바이더 구조에 순차 추가 예정
 
 ## 라이선스
 
 - 이 서비스 코드: MIT
-- `modules/AMDFamily17.bin`, `modules/IntelMSR.bin`, `modules/LpcIO.bin`, `modules/LpcThinkpadEC.bin`, `modules/LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later) — `modules/COPYING` 포함
+- `modules/AMDFamily17.bin`, `modules/IntelMSR.bin`, `modules/LpcIO.bin`, `modules/LpcThinkpadEC.bin`, `modules/LpcACPIEC.bin`, `modules/DellSMM.bin`: PawnIO.Modules (LGPL-2.1-or-later) — `modules/COPYING` 포함
 - PawnIO 드라이버: GPL-2.0 (별도 공식 설치본, 특수 예외 조항 포함; 이 저장소에 바이너리를 포함하지 않음)

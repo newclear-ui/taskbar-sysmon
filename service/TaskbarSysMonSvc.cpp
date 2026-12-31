@@ -7,6 +7,8 @@
 #include <windows.h>
 #include <sddl.h>
 #include <intrin.h>
+#include <wbemcli.h>
+#include <ole2.h>
 #include <cstdarg>
 #include <cmath>
 #include <cstdint>
@@ -159,6 +161,7 @@ PawnHandle g_amd;
 PawnHandle g_intel;
 PawnHandle g_lpc;
 PawnHandle g_tpEc;
+PawnHandle g_dellSmm;
 bool g_laptopFanReady = false;
 std::wstring g_laptopProvider;
 std::wstring g_laptopVendor;
@@ -166,6 +169,11 @@ std::wstring g_laptopProduct;
 HANDLE g_tpEcMutex = nullptr;
 int g_tpEcCtrlPort = 0;
 int g_tpEcDataPort = 0;
+IWbemServices* g_wmiSvc = nullptr;
+std::wstring g_wmiClass;
+std::wstring g_wmiPath;
+std::wstring g_wmiMethod;
+int g_wmiParamId = 0;
 
 enum class CpuVendor { Unknown, Amd, Intel };
 CpuVendor g_cpuVendor = CpuVendor::Unknown;
@@ -767,9 +775,279 @@ bool TryInitThinkPadEc() {
     return false;
 }
 
+// ---- Optional WMI-based laptop providers (Lenovo Legion / ASUS ATK) --------
+bool WmiEnsureCom() {
+    static bool initialized = false;
+    if (!initialized) {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        initialized = true;
+    }
+    return true;
+}
+
+bool WmiConnect(IWbemServices** out) {
+    WmiEnsureCom();
+    if (!out) return false;
+    *out = nullptr;
+    IWbemLocator* loc = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                                reinterpret_cast<void**>(&loc))) ||
+        !loc) {
+        return false;
+    }
+    BSTR ns = SysAllocString(L"ROOT\\WMI");
+    IWbemServices* svc = nullptr;
+    HRESULT hr = loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0L, nullptr, nullptr, &svc);
+    SysFreeString(ns);
+    loc->Release();
+    if (FAILED(hr) || !svc) return false;
+    hr = CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                           RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+    if (FAILED(hr)) {
+        svc->Release();
+        return false;
+    }
+    *out = svc;
+    return true;
+}
+
+void WmiDisconnect() {
+    if (g_wmiSvc) {
+        g_wmiSvc->Release();
+        g_wmiSvc = nullptr;
+    }
+    g_wmiClass.clear();
+    g_wmiPath.clear();
+    g_wmiMethod.clear();
+}
+
+bool WmiFindInstance(IWbemServices* svc, const wchar_t* className, std::wstring* path) {
+    if (!svc || !path) return false;
+    std::wstring q = std::wstring(L"SELECT * FROM ") + className;
+    BSTR lang = SysAllocString(L"WQL");
+    BSTR query = SysAllocString(q.c_str());
+    IEnumWbemClassObject* en = nullptr;
+    HRESULT hr = svc->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en);
+    SysFreeString(lang);
+    SysFreeString(query);
+    if (FAILED(hr) || !en) return false;
+    IWbemClassObject* obj = nullptr;
+    ULONG ret = 0;
+    hr = en->Next(2000, 1, &obj, &ret);
+    en->Release();
+    if (FAILED(hr) || ret == 0 || !obj) return false;
+    VARIANT v;
+    VariantInit(&v);
+    hr = obj->Get(L"__PATH", 0, &v, nullptr, nullptr);
+    bool ok = SUCCEEDED(hr) && v.vt == VT_BSTR && v.bstrVal != nullptr;
+    if (ok) *path = v.bstrVal;
+    VariantClear(&v);
+    obj->Release();
+    return ok;
+}
+
+bool WmiInvokeFirstInt(IWbemServices* svc, const std::wstring& className, const std::wstring& path,
+                       const std::wstring& method, LONG inputValue, const wchar_t* preferredOut,
+                       LONG* outputValue) {
+    if (!svc || !outputValue) return false;
+    IWbemClassObject* cls = nullptr;
+    BSTR clsName = SysAllocString(className.c_str());
+    HRESULT hr = svc->GetObject(clsName, 0, nullptr, &cls, nullptr);
+    SysFreeString(clsName);
+    if (FAILED(hr) || !cls) return false;
+    IWbemClassObject* inDef = nullptr;
+    hr = cls->GetMethod(method.c_str(), 0, &inDef, nullptr);
+    cls->Release();
+    if (FAILED(hr) || !inDef) return false;
+    IWbemClassObject* inInst = nullptr;
+    hr = inDef->SpawnInstance(0, &inInst);
+    if (SUCCEEDED(hr) && inInst) {
+        inDef->BeginEnumeration(WBEM_FLAG_LOCAL_ONLY);
+        BSTR name = nullptr;
+        VARIANT pv;
+        VariantInit(&pv);
+        LONG type = 0;
+        LONG flavor = 0;
+        while (SUCCEEDED(inDef->Next(0, &name, &pv, &type, &flavor)) && name) {
+            bool system = (name[0] == L'_');
+            if (!system) {
+                VARIANT val;
+                VariantInit(&val);
+                val.vt = VT_I4;
+                val.lVal = inputValue;
+                inInst->Put(name, 0, &val, type);
+                VariantClear(&val);
+                SysFreeString(name);
+                break;
+            }
+            SysFreeString(name);
+            VariantClear(&pv);
+        }
+        inDef->EndEnumeration();
+    }
+    inDef->Release();
+    if (FAILED(hr) || !inInst) return false;
+
+    IWbemClassObject* outParams = nullptr;
+    BSTR pathB = SysAllocString(path.c_str());
+    BSTR methodB = SysAllocString(method.c_str());
+    hr = svc->ExecMethod(pathB, methodB, 0, nullptr, inInst, &outParams, nullptr);
+    SysFreeString(pathB);
+    SysFreeString(methodB);
+    inInst->Release();
+    if (FAILED(hr) || !outParams) return false;
+
+    bool found = false;
+    LONG fallback = 0;
+    bool haveFallback = false;
+    outParams->BeginEnumeration(WBEM_FLAG_LOCAL_ONLY);
+    BSTR oname = nullptr;
+    VARIANT ov;
+    VariantInit(&ov);
+    LONG otype = 0;
+    LONG oflavor = 0;
+    while (SUCCEEDED(outParams->Next(0, &oname, &ov, &otype, &oflavor)) && oname) {
+        bool system = (oname[0] == L'_');
+        if (!system) {
+            LONG val = 0;
+            bool numeric = false;
+            if (ov.vt == VT_I4) { val = ov.lVal; numeric = true; }
+            else if (ov.vt == VT_UI4) { val = (LONG)ov.ulVal; numeric = true; }
+            else if (ov.vt == VT_INT) { val = ov.intVal; numeric = true; }
+            else if (ov.vt == VT_UINT) { val = (LONG)ov.uintVal; numeric = true; }
+            if (numeric) {
+                if (preferredOut && _wcsicmp(oname, preferredOut) == 0) {
+                    *outputValue = val;
+                    found = true;
+                } else if (!haveFallback) {
+                    fallback = val;
+                    haveFallback = true;
+                }
+            }
+        }
+        SysFreeString(oname);
+        VariantClear(&ov);
+        if (found) break;
+    }
+    outParams->EndEnumeration();
+    outParams->Release();
+    if (!found && haveFallback) {
+        *outputValue = fallback;
+        found = true;
+    }
+    return found;
+}
+
+bool TryInitLenovoLegionWmi() {
+    WmiDisconnect();
+    if (!WmiConnect(&g_wmiSvc)) {
+        Log("laptop: WMI connect failed (LenovoLegionWmi)");
+        return false;
+    }
+    g_wmiClass = L"LENOVO_FAN_METHOD";
+    g_wmiMethod = L"Fan_GetCurrentFanSpeed";
+    if (!WmiFindInstance(g_wmiSvc, g_wmiClass.c_str(), &g_wmiPath)) {
+        Log("laptop: LENOVO_FAN_METHOD not found");
+        WmiDisconnect();
+        return false;
+    }
+    LONG value = 0;
+    if (!WmiInvokeFirstInt(g_wmiSvc, g_wmiClass, g_wmiPath, g_wmiMethod, 0, L"CurrentFanSpeed", &value) ||
+        value < 0 || value > 20000) {
+        Log("laptop: LENOVO_FAN_METHOD Fan_GetCurrentFanSpeed failed");
+        WmiDisconnect();
+        return false;
+    }
+    g_wmiParamId = 0;
+    g_laptopProvider = L"LenovoLegionWmi";
+    Log("laptop provider=LenovoLegionWmi fan=%ldRPM", value);
+    return true;
+}
+
+int AsusFanStatusRpm(LONG status) {
+    uint32_t s = (uint32_t)status;
+    if ((s & 0x10000u) == 0) return -1;
+    int rpm = (int)(s & 0xFFFFu) * 100;
+    if (rpm < 0 || rpm > 20000) return -1;
+    return rpm;
+}
+
+bool TryInitAsusWmi() {
+    WmiDisconnect();
+    if (!WmiConnect(&g_wmiSvc)) {
+        Log("laptop: WMI connect failed (AsusWmi)");
+        return false;
+    }
+    g_wmiClass = L"AsusAtkWmi_WMNB";
+    g_wmiMethod = L"DSTS";
+    if (!WmiFindInstance(g_wmiSvc, g_wmiClass.c_str(), &g_wmiPath)) {
+        Log("laptop: AsusAtkWmi_WMNB not found");
+        WmiDisconnect();
+        return false;
+    }
+    static const LONG ids[] = {0x00110013, 0x00110014}; // CPU fan, GPU fan
+    int rpm = -1;
+    LONG chosen = 0;
+    for (LONG id : ids) {
+        LONG status = 0;
+        if (WmiInvokeFirstInt(g_wmiSvc, g_wmiClass, g_wmiPath, g_wmiMethod, id, L"device_status", &status)) {
+            rpm = AsusFanStatusRpm(status);
+            if (rpm >= 0) {
+                chosen = id;
+                break;
+            }
+        }
+    }
+    if (rpm < 0) {
+        Log("laptop: AsusAtkWmi_WMNB DSTS fan not present");
+        WmiDisconnect();
+        return false;
+    }
+    g_wmiParamId = chosen;
+    g_laptopProvider = L"AsusWmi";
+    Log("laptop provider=AsusWmi id=0x%08lX fan=%dRPM", (unsigned long)chosen, rpm);
+    return true;
+}
+
+// ---- Dell SMM provider (i8k-compatible) ------------------------------------
+bool DellSmmFanRpm(int fan, int* outRpm) {
+    if (!g_dellSmm.h || !outRpm) return false;
+    ULONG64 in[6] = {0x02a3, 0, 0, (ULONG64)fan, 0, 0}; // eax=GET_SPEED, ebx=fan
+    ULONG64 out[6] = {};
+    if (FAILED(g_dellSmm.Exec("ioctl_query_smm", in, 6, out, 6))) return false;
+    uint32_t raw = (uint32_t)(out[0] & 0xFFFF);
+    if (raw > 20000) return false;
+    *outRpm = (int)raw;
+    return true;
+}
+
+bool TryInitDellSmm() {
+    std::vector<unsigned char> blob;
+    if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\DellSMM.bin", blob)) {
+        Log("laptop: DellSMM.bin missing");
+        return false;
+    }
+    if (!g_dellSmm.Open(blob)) {
+        Log("laptop: DellSMM module open failed");
+        return false;
+    }
+    for (int fan = 0; fan < 2; ++fan) {
+        int rpm = -1;
+        if (DellSmmFanRpm(fan, &rpm)) {
+            g_laptopProvider = L"DellSmm";
+            Log("laptop provider=DellSmm fan=%d id=%dRPM", fan, rpm);
+            return true;
+        }
+    }
+    g_dellSmm.Close();
+    Log("laptop: DellSmm probe failed");
+    return false;
+}
+
 int ReadLaptopFanRpm(int* outIndex) {
-    if (!g_laptopFanReady || !g_tpEc.h) return -1;
+    if (!g_laptopFanReady) return -1;
     if (g_laptopProvider == L"ThinkPadEc") {
+        if (!g_tpEc.h) return -1;
         uint8_t lo = 0, hi = 0;
         bool ok = false;
         {
@@ -781,6 +1059,29 @@ int ReadLaptopFanRpm(int* outIndex) {
         if (v < 0 || v > 0x1FFF) return -1;
         if (outIndex) *outIndex = 0;
         return v;
+    }
+    if (g_laptopProvider == L"DellSmm") {
+        if (!g_dellSmm.h) return -1;
+        int r0 = -1, r1 = -1;
+        bool ok0 = DellSmmFanRpm(0, &r0);
+        bool ok1 = DellSmmFanRpm(1, &r1);
+        if (!ok0 && !ok1) return -1;
+        if (ok0 && r0 > 0) { if (outIndex) *outIndex = 0; return r0; }
+        if (ok1 && r1 > 0) { if (outIndex) *outIndex = 1; return r1; }
+        if (outIndex) *outIndex = ok0 ? 0 : 1;
+        return 0;
+    }
+    if (g_laptopProvider == L"LenovoLegionWmi" || g_laptopProvider == L"AsusWmi") {
+        if (!g_wmiSvc) return -1;
+        LONG value = 0;
+        if (!WmiInvokeFirstInt(g_wmiSvc, g_wmiClass, g_wmiPath, g_wmiMethod, g_wmiParamId,
+                               (g_laptopProvider == L"AsusWmi") ? L"device_status" : L"CurrentFanSpeed", &value)) {
+            return -1;
+        }
+        int rpm = (g_laptopProvider == L"AsusWmi") ? AsusFanStatusRpm(value) : (int)value;
+        if (rpm < 0 || rpm > 20000) return -1;
+        if (outIndex) *outIndex = 0;
+        return rpm;
     }
     return -1;
 }
@@ -796,7 +1097,24 @@ void InitLaptopFanProvider() {
 
     std::wstring all = UpperWide(info.vendor + L" " + info.product + L" " + info.version + L" " + info.sku + L" " +
                                  info.boardVendor + L" " + info.boardProduct);
-    bool thinkpad = all.find(L"LENOVO") != std::wstring::npos && all.find(L"THINKPAD") != std::wstring::npos;
+    bool lenovo = all.find(L"LENOVO") != std::wstring::npos;
+    bool thinkpad = lenovo && all.find(L"THINKPAD") != std::wstring::npos;
+    bool asus = all.find(L"ASUS") != std::wstring::npos || all.find(L"ASUSTEK") != std::wstring::npos;
+    bool dell = all.find(L"DELL") != std::wstring::npos;
+
+    auto tryByName = [&](const std::wstring& name) -> bool {
+        if (name == L"ThinkPadEc" && thinkpad) return TryInitThinkPadEc();
+        if (name == L"LenovoLegionWmi" && lenovo && !thinkpad) return TryInitLenovoLegionWmi();
+        if (name == L"AsusWmi" && asus) return TryInitAsusWmi();
+        if (name == L"DellSmm" && dell) return TryInitDellSmm();
+        return false;
+    };
+    auto saveCache = [&]() {
+        g_laptopFanReady = true;
+        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopVendor", g_laptopVendor);
+        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopProduct", g_laptopProduct);
+        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider", g_laptopProvider);
+    };
 
     // Remember the provider that worked for this vendor/model.
     std::wstring cachedVendor = RegReadStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopVendor");
@@ -805,25 +1123,21 @@ void InitLaptopFanProvider() {
     if (!cachedVendor.empty() && !cachedProduct.empty() && !cachedProvider.empty() &&
         _wcsicmp(cachedVendor.c_str(), g_laptopVendor.c_str()) == 0 &&
         _wcsicmp(cachedProduct.c_str(), g_laptopProduct.c_str()) == 0) {
-        if (cachedProvider == L"ThinkPadEc" && thinkpad) {
-            if (TryInitThinkPadEc()) {
-                g_laptopFanReady = true;
-                Log("laptop provider=ThinkPadEc (cached)");
-                return;
-            }
-            Log("laptop: cached provider failed; re-detecting");
-            RegDeleteVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider");
+        if (tryByName(cachedProvider)) {
+            g_laptopFanReady = true;
+            Log("laptop provider=%ls (cached)", g_laptopProvider.c_str());
+            return;
         }
+        Log("laptop: cached provider=%ls failed; re-detecting", cachedProvider.c_str());
+        RegDeleteVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider");
     }
 
-    if (thinkpad && TryInitThinkPadEc()) {
-        g_laptopFanReady = true;
-        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopVendor", g_laptopVendor);
-        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopProduct", g_laptopProduct);
-        RegWriteStrVal(HKEY_LOCAL_MACHINE, kLaptopCacheKey, L"LaptopFanProvider", g_laptopProvider);
-        Log("laptop provider=ThinkPadEc (detected and saved)");
-        return;
-    }
+    // Probe matching providers in priority order.
+    if (thinkpad && TryInitThinkPadEc()) { saveCache(); Log("laptop provider=ThinkPadEc (detected and saved)"); return; }
+    if (lenovo && !thinkpad && TryInitLenovoLegionWmi()) { saveCache(); Log("laptop provider=LenovoLegionWmi (detected and saved)"); return; }
+    if (asus && TryInitAsusWmi()) { saveCache(); Log("laptop provider=AsusWmi (detected and saved)"); return; }
+    if (dell && TryInitDellSmm()) { saveCache(); Log("laptop provider=DellSmm (detected and saved)"); return; }
+
     Log("laptop provider=none (vendor=%ls product=%ls)", info.vendor.c_str(), info.product.c_str());
 }
 
@@ -1159,6 +1473,8 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     if (g_intel.h) g_intel.Close();
     if (g_lpc.h) g_lpc.Close();
     if (g_tpEc.h) g_tpEc.Close();
+    if (g_dellSmm.h) g_dellSmm.Close();
+    WmiDisconnect();
     if (g_tpEcMutex) { CloseHandle(g_tpEcMutex); g_tpEcMutex = nullptr; }
     if (g_shm) UnmapViewOfFile(g_shm);
     if (g_shmHandle) CloseHandle(g_shmHandle);

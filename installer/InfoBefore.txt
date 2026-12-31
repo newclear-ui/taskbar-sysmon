@@ -9,7 +9,7 @@ Taskbar SysMon 0.1.5
   공식 PawnIO_setup.exe 2.2.0이 자동으로 설치합니다.
   주소: https://github.com/namazso/PawnIO.Setup
   소스: https://github.com/namazso/PawnIO
-- PawnIO.Modules (LGPL-2.1-or-later): AMDFamily17.bin, IntelMSR.bin, LpcIO.bin, LpcThinkpadEC.bin, LpcACPIEC.bin
+- PawnIO.Modules (LGPL-2.1-or-later): AMDFamily17.bin, IntelMSR.bin, LpcIO.bin, LpcThinkpadEC.bin, LpcACPIEC.bin, DellSMM.bin
   소스: https://github.com/namazso/PawnIO.Modules
 - CPU 센서: AMD Ryzen(SMN/RAPL) 및 Intel Core(MSR/RAPL) 네이티브 지원 (Core Temp 불필요)
 
@@ -38,7 +38,7 @@ Bundled components
   bundled official PawnIO_setup.exe 2.2.0.
   URL: https://github.com/namazso/PawnIO.Setup
   Source: https://github.com/namazso/PawnIO
-- PawnIO.Modules (LGPL-2.1-or-later): AMDFamily17.bin, IntelMSR.bin, LpcIO.bin, LpcThinkpadEC.bin, LpcACPIEC.bin
+- PawnIO.Modules (LGPL-2.1-or-later): AMDFamily17.bin, IntelMSR.bin, LpcIO.bin, LpcThinkpadEC.bin, LpcACPIEC.bin, DellSMM.bin
   Source: https://github.com/namazso/PawnIO.Modules
 - CPU sensors: native AMD Ryzen (SMN/RAPL) and Intel Core (MSR/RAPL) support (Core Temp not required)
 

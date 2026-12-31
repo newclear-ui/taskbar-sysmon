@@ -137,7 +137,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ### License
 
 - `native/`, `service/`: MIT
-- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` 포함)
+- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`, `DellSMM.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` 포함)
 - PawnIO 드라이버: GPL-2.0 (공식 `PawnIO_setup.exe` 2.2.0을 설치 프로그램·포터블에 포함, 소스: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 - Intel IGCL 헤더 선언: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)
 
@@ -279,6 +279,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ### License
 
 - `native/`, `service/`: MIT
-- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
+- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`, `LpcThinkpadEC.bin`, `LpcACPIEC.bin`, `DellSMM.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
 - PawnIO driver: GPL-2.0 (official `PawnIO_setup.exe` 2.2.0 bundled in the installer and portable package; source: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 - Intel IGCL header declarations: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)
