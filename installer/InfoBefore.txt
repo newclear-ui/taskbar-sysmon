@@ -1,4 +1,4 @@
-Taskbar SysMon 0.1.2
+Taskbar SysMon 0.1.3
 
 ■ 함께 설치되는 구성 요소
 - TaskbarSysMonV2 (agent / bootstrap / widget)
@@ -20,11 +20,13 @@ Taskbar SysMon 0.1.2
 
 ■ 참고
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
+- 팬 속도를 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로 제외됩니다.
+- CPU는 항상 표시되며, GPU는 설정 창에서 표시를 켜거나 끌 수 있습니다.
 - 설치는 다음 단계에서 원하는 폴더로 변경할 수 있습니다.
 - 라이선스 전문은 설치 폴더의 redist 폴더에 포함됩니다.
 
 ------------------------------------------------------------------------
-Taskbar SysMon 0.1.2 (English)
+Taskbar SysMon 0.1.3 (English)
 
 Bundled components
 - TaskbarSysMonV2 (agent / bootstrap / widget)
@@ -46,5 +48,7 @@ Graphics drivers (required for GPU monitoring)
 
 Notes
 - The Visual C++ Redistributable is not required (runtime is statically linked).
+- If fan speed cannot be read on this PC, the fan item is automatically hidden.
+- CPU is always shown; GPU visibility can be turned on or off in Settings.
 - You can change the installation folder on the next page.
 - License texts are included in the redist folder of the installation directory.

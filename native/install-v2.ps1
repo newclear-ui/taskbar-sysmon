@@ -93,7 +93,7 @@ $v1Settings = 'HKLM:\SOFTWARE\Windhawk\Engine\Mods\taskbar-sysmon\Settings'
 if ($FromV1 -or -not (Test-Path $v2Key)) {
     $s = @{
         placement = 'left'; lines = 2
-        showTemp = 1; showLoad = 1; showClock = 1; showPower = 1; showFan = 1
+        showTemp = 1; showLoad = 1; showClock = 1; showPower = 1; showFan = 1; showGpu = 1
         gpuIndex = 0; itemOrder = 'temp,load,clock,power,fan'
         minVisible = 2; rotateSeconds = 2; shiftTaskbarLeft = 1; language = 'ko'
     }
@@ -109,7 +109,7 @@ if ($FromV1 -or -not (Test-Path $v2Key)) {
     foreach ($name in @('placement', 'itemOrder', 'language')) {
         Set-ItemProperty -Path $v2Key -Name $name -Value ([string]$s[$name]) -Type String
     }
-    foreach ($name in @('lines', 'showTemp', 'showLoad', 'showClock', 'showPower', 'showFan',
+    foreach ($name in @('lines', 'showTemp', 'showLoad', 'showClock', 'showPower', 'showFan', 'showGpu',
                         'gpuIndex', 'minVisible', 'rotateSeconds', 'shiftTaskbarLeft')) {
         Set-ItemProperty -Path $v2Key -Name $name -Value ([int]$s[$name]) -Type DWord
     }

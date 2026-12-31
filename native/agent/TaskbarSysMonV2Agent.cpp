@@ -69,6 +69,7 @@ const int IDC_SET_CANCEL = 2017;
 const int IDC_SET_STATUS = 2018;
 const int IDC_SET_SHIFTLEFT = 2022;
 const int IDC_SET_LANGUAGE = 2023;
+const int IDC_SET_SHOWGPU = 2024;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
 
@@ -318,6 +319,7 @@ struct UiConfig {
     std::wstring placement = L"left";
     int lines = 2;
     bool show[5] = {true, true, true, true, true}; // temp, load, clock, power, fan
+    bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder = L"temp,load,clock,power,fan";
     int minVisible = 2;
@@ -383,6 +385,7 @@ void LoadUiConfig(UiConfig& c) {
         c.show[2] = RegGetInt(key, L"showClock", 1) != 0;
         c.show[3] = RegGetInt(key, L"showPower", 1) != 0;
         c.show[4] = RegGetInt(key, L"showFan", 1) != 0;
+        c.showGpu = RegGetInt(key, L"showGpu", 1) != 0;
         DWORD gi = RegGetInt(key, L"gpuIndex", 0);
         c.gpuIndex = static_cast<int>(gi > 15 ? 15 : gi);
         c.itemOrder = RegGetStr(key, L"itemOrder", L"temp,load,clock,power,fan");
@@ -413,6 +416,7 @@ bool SaveUiConfig(const UiConfig& c) {
     ok &= RegSetInt(key, L"showClock", c.show[2] ? 1u : 0u);
     ok &= RegSetInt(key, L"showPower", c.show[3] ? 1u : 0u);
     ok &= RegSetInt(key, L"showFan", c.show[4] ? 1u : 0u);
+    ok &= RegSetInt(key, L"showGpu", c.showGpu ? 1u : 0u);
     ok &= RegSetInt(key, L"gpuIndex", static_cast<DWORD>(c.gpuIndex < 0 ? 0 : c.gpuIndex));
     ok &= RegSetStr(key, L"itemOrder", c.itemOrder.empty() ? L"temp,load,clock,power,fan" : c.itemOrder);
     ok &= RegSetInt(key, L"minVisible", static_cast<DWORD>(c.minVisible));
@@ -616,6 +620,7 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     c.rotateSeconds = (rs < 0) ? 2 : (rs + 1);
     int gi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_GPU, CB_GETCURSEL, 0, 0));
     c.gpuIndex = (gi < 0) ? 0 : gi;
+    c.showGpu = IsDlgButtonChecked(dlg, IDC_SET_SHOWGPU) == BST_CHECKED;
     c.shiftTaskbarLeft = IsDlgButtonChecked(dlg, IDC_SET_SHIFTLEFT) == BST_CHECKED;
     int langi = static_cast<int>(SendDlgItemMessageW(dlg, IDC_SET_LANGUAGE, CB_GETCURSEL, 0, 0));
     c.language = (langi == 1) ? L"en" : L"ko";
@@ -628,9 +633,9 @@ void SettingsApply(HWND dlg, bool closeAfter) {
     bool ok = SaveUiConfig(c);
     bool autorun = IsDlgButtonChecked(dlg, IDC_SET_AUTORUN) == BST_CHECKED;
     ok = SetAutorunPref(autorun) && ok;
-    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d gpu=%d autorun=%d shiftLeft=%d language=%ls",
-                c.placement.c_str(), c.lines, c.itemOrder.c_str(), c.minVisible, c.rotateSeconds, c.gpuIndex,
-                autorun ? 1 : 0, c.shiftTaskbarLeft ? 1 : 0, c.language.c_str());
+    if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d showGpu=%d gpu=%d autorun=%d shiftLeft=%d language=%ls",
+                c.placement.c_str(), c.lines, c.itemOrder.c_str(), c.minVisible, c.rotateSeconds, c.showGpu ? 1 : 0,
+                c.gpuIndex, autorun ? 1 : 0, c.shiftTaskbarLeft ? 1 : 0, c.language.c_str());
     bool oldEnglish = g_english;
     bool newEnglish = (c.language == L"en");
     if (ok && newEnglish != oldEnglish) {
@@ -730,16 +735,18 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 swprintf_s(b, T(L"%d초", L"%d s"), i);
                 SendMessageW(rs, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
             }
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"GPU 인덱스:", L"GPU index:"), SS_LEFT, 28, 368, 100, 18, 0, f);
-            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 132, 363, 56, 240,
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"GPU 표시", L"Show GPU"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 363, 94, 22,
+                     IDC_SET_SHOWGPU, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"GPU 인덱스:", L"GPU index:"), SS_LEFT, 130, 368, 78, 18, 0, f);
+            HWND gpu = MakeCtrl(hwnd, 0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 212, 363, 50, 240,
                                 IDC_SET_GPU, f);
             for (int i = 0; i <= 15; ++i) {
                 wchar_t b[8];
                 swprintf_s(b, L"%d", i);
                 SendMessageW(gpu, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(b));
             }
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"0 = 첫 번째 GPU (다중 GPU일 때 선택)", L"0 = first GPU (for multi-GPU setups)"),
-                     SS_LEFT, 198, 368, 240, 18, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"0 = 첫 번째 GPU", L"0 = first GPU"),
+                     SS_LEFT, 270, 368, 170, 18, 0, f);
 
             // Autostart + right-placement taskbar shift + status + buttons
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"Windows 시작 시 자동 실행", L"Run at Windows startup"),
@@ -773,7 +780,9 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             FillOrderList(hwnd, BuildOrderFromConfig(c));
             SendDlgItemMessageW(hwnd, IDC_SET_MINVIS, CB_SETCURSEL, c.minVisible - 1, 0);
             SendDlgItemMessageW(hwnd, IDC_SET_ROTATE, CB_SETCURSEL, c.rotateSeconds - 1, 0);
+            CheckDlgButton(hwnd, IDC_SET_SHOWGPU, c.showGpu ? BST_CHECKED : BST_UNCHECKED);
             SendDlgItemMessageW(hwnd, IDC_SET_GPU, CB_SETCURSEL, c.gpuIndex, 0);
+            EnableWindow(GetDlgItem(hwnd, IDC_SET_GPU), c.showGpu);
             CheckDlgButton(hwnd, IDC_SET_AUTORUN, GetAutorunPref() ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(hwnd, IDC_SET_SHIFTLEFT, c.shiftTaskbarLeft ? BST_CHECKED : BST_UNCHECKED);
             SendDlgItemMessageW(hwnd, IDC_SET_LANGUAGE, CB_SETCURSEL, c.language == L"en" ? 1 : 0, 0);
@@ -799,6 +808,9 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 MoveOrderSelection(hwnd, +1);
             } else if (id >= IDC_SET_TEMP && id <= IDC_SET_FAN && code == BN_CLICKED) {
                 SyncListWithCheckboxes(hwnd);
+            } else if (id == IDC_SET_SHOWGPU && code == BN_CLICKED) {
+                EnableWindow(GetDlgItem(hwnd, IDC_SET_GPU),
+                             IsDlgButtonChecked(hwnd, IDC_SET_SHOWGPU) == BST_CHECKED);
             } else if (id == IDC_SET_ORDER && code == LBN_DBLCLK) {
                 // no-op
             }
@@ -838,7 +850,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (ic && big) SendMessageW(ic, STM_SETICON, reinterpret_cast<WPARAM>(big), 0);
             HWND title = MakeCtrl(hwnd, 0, L"STATIC", L"Taskbar SysMon", SS_LEFT, 86, 20, 300, 30, 0, ft);
             (void)title;
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.2  ·  v2 네이티브", L"v0.1.2  ·  v2 native"), SS_LEFT, 88, 52, 320,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"v0.1.3  ·  v2 네이티브", L"v0.1.3  ·  v2 native"), SS_LEFT, 88, 52, 320,
                      18, 0, f);
             const wchar_t* body = T(
                 L"작업표시줄에 CPU·GPU 상태를 표시하는 경량 시스템 모니터입니다.\r\n"
@@ -849,7 +861,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
                 L"· TaskbarSysMonSvc — AMD·Intel CPU 센서 (온도·전력·팬)\r\n"
                 L"· GPU 센서 — NVIDIA NVML / AMD ADL / Intel IGCL\r\n"
-                L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
+                L"· PawnIO.Modules (LGPL-2.1+): AMDFamily17, IntelMSR, LpcIO\r\n"
                 L"· PawnIO 드라이버 (GPL-2.0, 설치 프로그램에 포함)\r\n"
                 L"\r\n"
                 L"설치가 필요한 프로그램\r\n"
@@ -867,7 +879,7 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 L"· Taskbar SysMon v2 (MIT) — agent / bootstrap / widget\r\n"
                 L"· TaskbarSysMonSvc — AMD/Intel CPU sensors (temp, power, fan)\r\n"
                 L"· GPU sensors — NVIDIA NVML / AMD ADL / Intel IGCL\r\n"
-                L"· PawnIO.Modules (LGPL-2.1-or-later) — AMDFamily17, LpcIO\r\n"
+                L"· PawnIO.Modules (LGPL-2.1+): AMDFamily17, IntelMSR, LpcIO\r\n"
                 L"· PawnIO driver (GPL-2.0, included in the installer)\r\n"
                 L"\r\n"
                 L"Programs you may need\r\n"

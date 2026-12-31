@@ -11,8 +11,8 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 | File | Description |
 |---|---|
-| `TaskbarSysMon-Setup-0.1.2.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
-| `TaskbarSysMon-Portable-0.1.2.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
+| `TaskbarSysMon-Setup-0.1.3.exe` | Installer. Lets you change the installation path and registers Start Menu / Uninstall entries. Bundles the official `PawnIO_setup.exe` 2.2.0 and its license, and installs PawnIO automatically when needed. |
+| `TaskbarSysMon-Portable-0.1.3.zip` | Portable build. Extract and run `TaskbarSysMonV2Agent.exe`. For CPU sensors, run `Install-Sensors.cmd` (administrator). PawnIO is included. |
 
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - GPU sensors use the installed graphics driver's API:
@@ -29,6 +29,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **1 / 2 lines**, **item on/off** (temp, usage, clock, power, fan), **item order**
 - **Auto-collapse + rotation in narrow slots** — lower-priority items merge into one rotating cell with a configurable minimum number of fixed columns
 - **Dynamic colors** — colors change with temperature, usage, and power levels
+- **CPU / GPU visibility** — CPU is always shown; GPU can be turned on or off in Settings (`showGpu`)
 - **Multi-GPU** — select which GPU to display (`gpuIndex`)
 - **Tray icon** — Settings window, About window, restart widget, exit
 - **Language** — Korean / English (Settings window, About window, tray menu)
@@ -38,6 +39,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - GPU temperature, usage, clock, power, fan: NVIDIA NVML / AMD ADL / Intel IGCL
   - For AMD/Intel GPUs where the vendor API provides no reading, usage falls back to Windows GPU Engine counters (PDH)
   - The GPU row is hidden automatically when no supported GPU/metric is available
+  - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
 
 ## Screenshots
@@ -90,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 - **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
-  GPU index, language (Korean / English), run at Windows startup, shift Start/apps left on right placement
+  GPU visibility on/off, GPU index, language (Korean / English), run at Windows startup, shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.
   Use `native\set-settings.ps1` to change them from the command line.
 
@@ -101,7 +103,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
   be installed; vendor DLLs are not bundled. When the vendor API is unavailable, usage falls back to
   Windows GPU Engine counters (PDH), and the GPU row is hidden if no metrics are available at all.
 - **CPU**: CPU temperature and package power are read natively on both AMD Ryzen (SMN/RAPL) and
-  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x Super I/O boards
+  Intel Core (MSR/RAPL). CPU fan RPM is read from Nuvoton NCT679x Super I/O boards only; if no fan
+  sensor is available, the fan item is automatically removed from the display
   (see [`service/README.md`](service/README.md)). Core Temp is neither installed nor required.
 - If PawnIO is not installed, the installer and portable package automatically run the bundled official
   `PawnIO_setup.exe` 2.2.0.
@@ -113,6 +116,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 ## License
 
 - `native/`, `service/`: MIT
-- `service/modules/AMDFamily17.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
+- `service/modules/AMDFamily17.bin`, `IntelMSR.bin`, `LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later, `service/modules/COPYING` included)
 - PawnIO driver: GPL-2.0 (official `PawnIO_setup.exe` 2.2.0 bundled in the installer and portable package; source: <https://github.com/namazso/PawnIO>, <https://github.com/namazso/PawnIO.Setup>)
 - Intel IGCL header declarations: Intel Software License Agreement (`native/widget/third_party/igcl/License.txt`)

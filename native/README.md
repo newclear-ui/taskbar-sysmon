@@ -81,7 +81,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - 표시 항목: 온도·사용률·클럭·전력·팬 (최소 1개)
   - 우선순위: 목록 + ▲ 위로 / ▼ 아래로 (왼쪽→오른쪽 순서)
   - 좁은 슬롯: 최소 고정 열(1~5), 회전 간격(1~10초)
+  - GPU 표시 on/off — CPU는 항상 표시, GPU 행은 설정에서 끌 수 있음 (`showGpu`)
   - GPU 인덱스(0~15, 0 = 첫 번째 GPU)
+  - 팬 속도를 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로 제외됨
   - **오른쪽 배치 시 시작 버튼·실행 앱 목록을 왼쪽으로 이동 (공간 확보)** — 기본 켜짐.
     켜면 오른쪽 배치 중 작업표시줄 XAML의 앱 목록(`TaskbarFrameRepeater`) 오른쪽 여백을 필요한 만큼 늘려,
     가운데 정렬된 시작·검색·실행 앱 목록이 **필요한 만큼만 왼쪽으로 이동**합니다. 트레이(26300 빌드에서는
@@ -105,6 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 .\native\set-settings.ps1 -Placement left      # left | right
 .\native\set-settings.ps1 -Lines 1             # 1 | 2
 .\native\set-settings.ps1 -ShowFan 0           # 항목 on/off (0/1)
+.\native\set-settings.ps1 -ShowGpu 0           # GPU 행 표시 on/off (CPU는 항상 표시)
 .\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
 .\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
 .\native\set-settings.ps1 -GpuIndex 0
@@ -112,7 +115,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 ```
 
 기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan`,
-`minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`, `shiftTaskbarLeft=1`.
+`showGpu=1`, `minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`, `shiftTaskbarLeft=1`.
 
 ## 로그
 
@@ -176,11 +179,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 ## 제한
 
-- v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창. CPU 센서(온도·전력·팬)는
-  AMD Ryzen + Nuvoton NCT679x 기준입니다.
+- v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창.
+  - CPU 센서(온도·전력)는 AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)를 네이티브로 지원합니다.
+    팬 RPM은 Nuvoton NCT679x Super I/O에서만 읽으며, 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을
+    자동으로 숨깁니다. Core Temp는 설치하거나 사용하지 않습니다.
   - GPU는 NVIDIA NVML / AMD ADL / Intel IGCL을 지원합니다. 각 제조사 그래픽 드라이버가 설치되어 있어야
     하며, 벤더 API가 값을 주지 않으면 Windows GPU Engine 카운터(PDH)로 사용률을 표시합니다.
-    표시할 지표가 전혀 없으면 GPU 행을 자동으로 숨깁니다.
+    표시할 지표가 전혀 없거나 설정에서 GPU 표시를 끈 경우 GPU 행을 숨깁니다.
 - v2는 같은 사용자 세션의 explorer.exe에 DLL을 주입하는 방식이라 일부 보안 소프트웨어/정책 환경에서는
   차단될 수 있습니다. (파일은 `C:\Program Files\TaskbarSysMon\v2\`; 처음 한 번 Microsoft 기호 서버에서
   `Taskbar.pdb`만 내려받으며 사용자 데이터는 전송하지 않음)

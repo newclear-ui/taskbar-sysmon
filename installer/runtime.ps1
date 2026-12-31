@@ -175,7 +175,7 @@ function Register-SensorService([string]$dir) {
     if (-not (Test-Path -LiteralPath $exe)) {
         throw ('Service exe not found: {0}' -f $exe)
     }
-    foreach ($m in @('AMDFamily17.bin', 'LpcIO.bin')) {
+    foreach ($m in @('AMDFamily17.bin', 'IntelMSR.bin', 'LpcIO.bin')) {
         $mp = Join-Path $dir ('modules\' + $m)
         if (-not (Test-Path -LiteralPath $mp)) {
             throw ('Module not found: {0}' -f $mp)
@@ -242,6 +242,7 @@ function Seed-Settings {
         showClock = 1
         showPower = 1
         showFan = 1
+        showGpu = 1
         gpuIndex = 0
         minVisible = 2
         rotateSeconds = 2

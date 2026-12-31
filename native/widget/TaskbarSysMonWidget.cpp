@@ -95,6 +95,7 @@ struct Settings {
     bool showClock = true;
     bool showPower = true;
     bool showFan = true;
+    bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder = L"temp,load,clock,power,fan";
     int minVisible = 2;
@@ -110,6 +111,7 @@ struct Config {
     bool showClock = true;
     bool showPower = true;
     bool showFan = true;
+    bool showGpu = true;
     int gpuIndex = 0;
     std::wstring itemOrder;
     int minVisible = 2;
@@ -162,6 +164,7 @@ void LoadSettings() {
     s.showPower = readInt(L"showPower", 1) != 0;
     s.showFan = readInt(L"showFan", 1) != 0;
     if (!(s.showTemp || s.showLoad || s.showClock || s.showPower || s.showFan)) s.showTemp = true;
+    s.showGpu = readInt(L"showGpu", 1) != 0;
     s.gpuIndex = std::max(0, readInt(L"gpuIndex", 0));
     s.itemOrder = readStr(L"itemOrder", L"temp,load,clock,power,fan");
     if (s.itemOrder.empty()) s.itemOrder = L"temp,load,clock,power,fan";
@@ -253,6 +256,15 @@ struct RenderData {
     int rotateWidth = 60;
     int colW[5] = {38, 30, 52, 40, 36}; // temp, load, clock, power, fan (logical px)
 };
+
+// The fan metric is hidden per device when that device exposes no fan sensor:
+// if neither CPU nor GPU provides a fan reading, the column is removed from
+// the layout; if only one row has a fan, the other row leaves the cell blank.
+bool RowMetricAvailable(const RenderData& d, bool isCpu, int metric) {
+    if (metric != 4) return true;
+    if (isCpu) return d.cpu.hasFan;
+    return d.gpu.present && d.gpu.hasFan;
+}
 
 const int kPadL2 = 4, kPadR2 = 4, kLabelW = 44, kGap2 = 5;
 const int kPadL1 = 4, kPadR1 = 4;
@@ -601,14 +613,20 @@ private:
             float iconGap = 2.5f * (float)s;
             const float rotCellW = d.rotateWidth * (float)s;
 
-            auto buildGroup = [&](const std::wstring& label, const Cell* cells, std::vector<Layout::Seg>& segs, float startX) -> float {
+            auto buildGroup = [&](bool isCpu, const std::wstring& label, const Cell* cells,
+                                  std::vector<Layout::Seg>& segs, float startX) -> float {
                 segs.clear();
                 float lw = iconW + iconGap + MeasureW(g, label, labelFont);
                 segs.push_back({startX, lw});
                 float cur = startX + lw;
                 for (size_t i = 0; i < lo.cols.size(); ++i) {
                     int ci = lo.cols[i];
-                    const Cell& c = cells[(ci < 5) ? ci : lo.rotMetric];
+                    int cellIdx = (ci < 5) ? ci : lo.rotMetric;
+                    if (!RowMetricAvailable(d, isCpu, cellIdx)) {
+                        segs.push_back({cur, 0.0f});
+                        continue;
+                    }
+                    const Cell& c = cells[cellIdx];
                     float w;
                     if (ci < 5) {
                         w = MeasureW(g, c.num, numFonts[ci]);
@@ -626,15 +644,15 @@ private:
             float padL = kPadL1 * (float)s, padR = kPadR1 * (float)s, sepGap = 8.0f * (float)s;
             std::vector<Layout::Seg> g1, g2;
             const bool showGpu = d.gpu.present;
-            float w1 = buildGroup(labelCpu_, cellsCpu_, g1, 0.0f);
+            float w1 = buildGroup(true, labelCpu_, cellsCpu_, g1, 0.0f);
             float w2 = 0.0f;
-            if (showGpu) w2 = buildGroup(labelGpu_, cellsGpu_, g2, 0.0f);
+            if (showGpu) w2 = buildGroup(false, labelGpu_, cellsGpu_, g2, 0.0f);
             float total = padL + w1 + (showGpu ? sepGap + 1.0f * (float)s + sepGap + w2 : 0.0f) + padR;
             lo.pw = static_cast<int>(std::ceil(total));
             lo.ph = static_cast<int>(std::lround(lo.logicalH * s));
             lo.sepX = padL + w1 + sepGap;
-            buildGroup(labelCpu_, cellsCpu_, lo.g1, padL);
-            if (showGpu) buildGroup(labelGpu_, cellsGpu_, lo.g2, lo.sepX + 1.0f * (float)s + sepGap);
+            buildGroup(true, labelCpu_, cellsCpu_, lo.g1, padL);
+            if (showGpu) buildGroup(false, labelGpu_, cellsGpu_, lo.g2, lo.sepX + 1.0f * (float)s + sepGap);
             lo.logicalW = static_cast<int>(std::lround(lo.pw / s));
         }
         layout_ = lo;
@@ -739,7 +757,9 @@ private:
                     int ci = layout_.cols[i];
                     int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
                     float cw = layout_.colW[i] * s;
-                    DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, pal);
+                    if (RowMetricAvailable(d, isCpu, cellIdx)) {
+                        DrawValue2(g, *numFonts[cellIdx], *unitFonts[cellIdx], cells[cellIdx], cx + cw, baseline, unitGap, pal);
+                    }
                     cx += cw + kGap2 * s;
                 }
             }
@@ -770,6 +790,7 @@ private:
                 for (size_t i = 0; i < layout_.cols.size() && i + 1 < segs.size(); ++i) {
                     int ci = layout_.cols[i];
                     int cellIdx = (ci < 5) ? ci : layout_.rotMetric;
+                    if (!RowMetricAvailable(d, isCpu, cellIdx)) continue;
                     DrawValueInline(g, *numFonts[cellIdx], fUnit, cells[cellIdx], segs[i + 1].x, baseline, unitGap, pal);
                 }
             };
@@ -2068,6 +2089,7 @@ void TickWidget(HWND hwnd) {
     cfg.showClock = s.showClock;
     cfg.showPower = s.showPower;
     cfg.showFan = s.showFan;
+    cfg.showGpu = s.showGpu;
     cfg.gpuIndex = s.gpuIndex;
     cfg.itemOrder = s.itemOrder;
     cfg.minVisible = s.minVisible;
@@ -2091,9 +2113,9 @@ void TickWidget(HWND hwnd) {
     ApplyExternalSensors(cpu);
     rd.cpu = cpu;
     rd.gpu = gpu;
-    // Hide the GPU row when the selected adapter exposes no metrics at all
-    // (e.g. AMD/Intel iGPU without a supported backend) instead of showing dashes.
-    rd.gpu.present = gpu.present &&
+    // Hide the GPU row when disabled in Settings or when the selected adapter
+    // exposes no metrics at all (e.g. AMD/Intel iGPU without a supported backend).
+    rd.gpu.present = cfg.showGpu && gpu.present &&
                      (gpu.hasTemp || gpu.hasLoad || gpu.hasClock || gpu.hasPower || gpu.hasFan);
     rd.gpuCount = gpuCount;
     rd.gpuSelected = std::max(0, g_sensors->SelectedGpuIndex());
@@ -2117,7 +2139,14 @@ void TickWidget(HWND hwnd) {
         rd.lightTaskbar = (light != 0);
     }
 
-    const std::vector<int> order = BuildOrder(cfg);
+    std::vector<int> order = BuildOrder(cfg);
+    // Fan speed is not available on many laptops / unsupported Super I/O boards.
+    // Drop the fan metric automatically instead of reserving a column for "--".
+    const bool anyFanShown = cpu.hasFan || (rd.gpu.present && gpu.hasFan);
+    if (!anyFanShown) {
+        order.erase(std::remove(order.begin(), order.end(), 4), order.end());
+        if (order.empty()) order.push_back(0);
+    }
     const int N = static_cast<int>(order.size());
     const int minVis = std::clamp(cfg.minVisible, 1, 5);
     const int rotSec = std::max(1, cfg.rotateSeconds);

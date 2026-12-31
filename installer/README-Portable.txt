@@ -1,4 +1,4 @@
-Taskbar SysMon Portable 0.1.2
+Taskbar SysMon Portable 0.1.3
 =============================
 
 Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
@@ -18,6 +18,8 @@ Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
 - The Visual C++ Redistributable is not required (runtime is statically linked).
 - Autostart is not enabled on startup. To start with Windows, enable "Run at Windows startup"
   in Settings (it registers the path of this extracted folder in HKCU\...\Run).
+- If fan speed cannot be read on this PC, the fan item is automatically hidden.
+- CPU is always shown; GPU can be turned on or off in Settings ("Show GPU").
 - Settings are stored in HKCU\Software\TaskbarSysMon (shared with the installer version).
 
 --------------------------------------------------------------------------------
@@ -40,12 +42,14 @@ Extract this folder anywhere and run TaskbarSysMonV2Agent.exe.
 - Visual C++ 재배포 패키지는 필요하지 않습니다. (런타임 정적 링크)
 - 시작 시 자동 실행은 기본적으로 꺼져 있습니다. 설정에서 "Windows 시작 시 자동 실행"을
   켜면 현재 압축을 푼 경로가 HKCU\...\Run에 등록됩니다.
+- 팬 속도를 읽을 수 없는 PC에서는 팬 항목이 표시에서 자동으로 제외됩니다.
+- CPU는 항상 표시되며, GPU는 설정의 "GPU 표시"에서 켜거나 끌 수 있습니다.
 - 설정은 HKCU\Software\TaskbarSysMon에 저장됩니다. (설치 버전과 공유)
 
 License
 -------
 - native/, service/: MIT
-- service/modules/AMDFamily17.bin, LpcIO.bin: PawnIO.Modules (LGPL-2.1-or-later, see modules/COPYING)
+- service/modules/AMDFamily17.bin, IntelMSR.bin, LpcIO.bin: PawnIO.Modules (LGPL-2.1-or-later, see modules/COPYING)
 - PawnIO driver: GPL-2.0 (official PawnIO_setup.exe 2.2.0 bundled in redist\; source https://github.com/namazso/PawnIO)
 - License texts are included in the redist\ folder.
 

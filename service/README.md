@@ -27,6 +27,9 @@ PawnIO 드라이버는 Administrators/SYSTEM만 열 수 있기 때문에, 일반
   - **R-5600G** (ASRock B550M Phantom Gaming 4 + Ryzen 5 5600G, 2026-12-31 검증):
     슬롯 0(0x2E), Nuvoton `0xD4` rev `0x2A`(NCT6796DR), HM base 0x0290 — CPU 온도 59~62°C,
     패키지 전력 25~33W, CPU 팬 1,779~1,926 RPM(인덱스 1), TjMax 95°C
+  - **14ITL** (Lenovo IdeaPad 3 14ITL6, i5-1135G7, 2026-12-31 검증):
+    `IntelMSR.bin`으로 CPU 온도 45~51°C·패키지 전력 6~14W 확인, TjMax 100°C. 노트북 EC 팬은
+    NCT679x가 아니어서 팬 RPM 없음 → 위젯이 팬 항목을 자동으로 숨김 (Core Temp 미실행)
 - CPU 팬 선택: 인덱스 1이 0이 아니면 인덱스 1, 아니면 첫 번째 비-0 팬.
   (검증한 두 보드 모두 CPU_FAN이 인덱스 1)
 - TjMax(색상 임계값용): AMD는 CPUID family/model로 결정(Zen 3 Vermeer 90°C, Cezanne APU 95°C, 기타 95°C),
@@ -72,12 +75,14 @@ DACL: `SYSTEM`/`Administrators` 전체, `Authenticated Users` 읽기(`GR`).
 
 ## 제약
 
-- AMD Ryzen (AMDFamily17: Zen~Zen5)만 지원. Intel CPU는 아직 기존 Core Temp 경로에 의존합니다.
-- Super I/O 팬 읽기는 Nuvoton NCT679x 계열(칩 ID 0xD3/0xD4/0xD5/0xD8)만 구현 — 노트북 EC 등은 미지원.
+- CPU 온도·전력은 AMD Ryzen(AMDFamily17: Zen~Zen5)과 Intel Core(IntelMSR)를 네이티브로 지원합니다.
+  Core Temp는 설치하거나 사용하지 않습니다.
+- Super I/O 팬 읽기는 Nuvoton NCT679x 계열(칩 ID 0xD3/0xD4/0xD5/0xD8)만 구현 — 노트북 EC 등은 미지원이며,
+  팬 RPM을 읽을 수 없는 시스템에서는 위젯이 팬 항목을 표시에서 자동으로 제외합니다.
 - 팬 인덱스 고정(1 우선)은 검증한 두 보드 기준 경험적 선택입니다. 다른 보드는 설정으로 뺄 수 있습니다.
 
 ## 라이선스
 
 - 이 서비스 코드: MIT
-- `modules/AMDFamily17.bin`, `modules/LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later) — `modules/COPYING` 포함
+- `modules/AMDFamily17.bin`, `modules/IntelMSR.bin`, `modules/LpcIO.bin`: PawnIO.Modules (LGPL-2.1-or-later) — `modules/COPYING` 포함
 - PawnIO 드라이버: GPL-2.0 (별도 공식 설치본, 특수 예외 조항 포함; 이 저장소에 바이너리를 포함하지 않음)
