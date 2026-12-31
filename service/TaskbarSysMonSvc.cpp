@@ -186,6 +186,10 @@ int g_sioIndexPort = 0;
 int g_sioDataPort = 0;
 uint8_t g_sioChipId = 0;
 uint8_t g_sioChipRev = 0;
+bool g_sioIsIte = false;
+bool g_sioIsFintek = false;
+int g_sioFanCount = 7;
+uint16_t g_sioIteChipId = 0;
 uint16_t g_sioBase = 0;
 int g_sioSlot = -1;
 int g_sioCfgPort = 0;
@@ -365,8 +369,91 @@ bool ReadIntelTemp(float* outTemp) {
     return true;
 }
 
+// ITE IT87xx (IT8689E on Gigabyte AM5 etc.) uses a different config entry
+// sequence and fan register layout than Nuvoton NCT679x.
+void IteExitConfig(int slot, ULONG64 cfgPort) {
+    // The secondary ITE chip behind the eSPI bridge (port 0x4E) must stay in
+    // configuration mode, otherwise it becomes inaccessible until reboot.
+    if (slot == 1) return;
+    ULONG64 in[2] = {cfgPort, 0x02};
+    g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+}
+
+bool TryInitIteSuperIo(int slot) {
+    const ULONG64 cfgPort = (slot == 0) ? 0x2E : 0x4E;
+    ULONG64 in[2];
+    in[0] = (ULONG64)slot;
+    g_lpc.Exec("ioctl_select_slot", in, 1, nullptr, 0);
+    auto wrCfg = [&](uint8_t v) {
+        in[0] = cfgPort; in[1] = v;
+        return SUCCEEDED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0));
+    };
+    if (!wrCfg(0x87) || !wrCfg(0x01) || !wrCfg(0x55) || !wrCfg(cfgPort == 0x4E ? 0xAA : 0x55)) {
+        Log("ITE slot %d: enter config failed", slot);
+        return false;
+    }
+    auto readWord = [&](uint8_t reg, uint16_t* outv) -> bool {
+        ULONG64 rin[2] = {reg};
+        ULONG64 rout[2] = {};
+        if (FAILED(g_lpc.Exec("ioctl_superio_inw", rin, 1, rout, 1))) return false;
+        *outv = (uint16_t)(rout[0] & 0xFFFF);
+        return true;
+    };
+    auto writeByte = [&](uint8_t reg, uint8_t val) -> bool {
+        ULONG64 sin[2] = {reg, val};
+        return SUCCEEDED(g_lpc.Exec("ioctl_superio_outb", sin, 2, nullptr, 0));
+    };
+    uint16_t chipId = 0;
+    if (!readWord(0x20, &chipId)) {
+        Log("ITE slot %d: chip id read failed", slot);
+        IteExitConfig(slot, cfgPort);
+        return false;
+    }
+    // Gigabyte AM5: IT8883 eSPI-to-LPC bridge answers 0x8883 on 0x4E and hides
+    // the chip behind it. Writing 0x80 to its register 0x22 makes it transparent.
+    if (cfgPort == 0x4E && chipId == 0x8883) {
+        writeByte(0x22, 0x80);
+        Sleep(1);
+        readWord(0x20, &chipId);
+    }
+    Log("LpcIO slot %d (port 0x%02llX): ITE chip id=0x%04X", slot, (unsigned long long)cfgPort, chipId);
+    bool supported = (chipId == 0x8689) || (chipId == 0x8688) || (chipId == 0x8686) || (chipId == 0x8696);
+    if (!supported) {
+        IteExitConfig(slot, cfgPort);
+        return false;
+    }
+    // Environment Controller logical device 0x04.
+    writeByte(0x07, 0x04);
+    uint16_t base = 0, verify = 0;
+    if (!readWord(0x60, &base)) {
+        Log("ITE slot %d: base read failed", slot);
+        IteExitConfig(slot, cfgPort);
+        return false;
+    }
+    Sleep(1);
+    readWord(0x60, &verify);
+    HRESULT hrb = g_lpc.Exec("ioctl_find_bars", nullptr, 0, nullptr, 0);
+    IteExitConfig(slot, cfgPort);
+    Log("ITE slot %d: HM base=0x%04X verify=0x%04X find_bars hr=0x%08lX", slot, base, verify, (unsigned long)hrb);
+    if (base != verify || base < 0x100 || FAILED(hrb)) return false;
+    g_sioIsIte = true;
+    g_sioIteChipId = chipId;
+    g_sioChipId = (uint8_t)(chipId >> 8);
+    g_sioChipRev = (uint8_t)(chipId & 0xFF);
+    g_sioBase = base;
+    g_sioSlot = slot;
+    g_sioCfgPort = (int)cfgPort;
+    g_sioIndexPort = base + 5;
+    g_sioDataPort = base + 6;
+    g_cpuFanIndex = 0; // IT8689E: fan 0 = CPU Fan
+    g_sioReady = true;
+    Log("Super I/O fan reader ready (ITE chip=0x%04X slot=%d index=0x%04X data=0x%04X)",
+        chipId, slot, g_sioIndexPort, g_sioDataPort);
+    return true;
+}
+
 // Probe Super I/O config slots 0 (0x2E/0x2F) and 1 (0x4E/0x4F) for a
-// supported Nuvoton NCT679x hardware monitor (chip IDs 0xD3/0xD4/0xD5/0xD8).
+// supported Nuvoton NCT679x or ITE IT87xx hardware monitor.
 bool InitSuperIo() {
     std::vector<unsigned char> blob;
     if (!LoadFileBytes(std::wstring(g_exeDir) + L"\\modules\\LpcIO.bin", blob)) {
@@ -375,6 +462,9 @@ bool InitSuperIo() {
     }
     if (!g_lpc.Open(blob)) return false;
     g_sioReady = false;
+    g_sioIsIte = false;
+    g_sioIsFintek = false;
+    g_sioFanCount = 7;
     g_lpcMutex = OpenNamedMutex(L"Access_ISABUS.HTP.Method");
     {
         ScopedLock lock(g_lpcMutex);
@@ -403,10 +493,67 @@ bool InitSuperIo() {
             g_lpc.Exec("ioctl_superio_inb", in, 1, out, 1);
             uint8_t rev = (uint8_t)out[0];
             Log("LpcIO slot %d (port 0x%02llX): chip id=0x%02X rev=0x%02X", slot, (unsigned long long)cfgPort, id, rev);
+            // Fintek F718xx shares the Winbond/Nuvoton config entry sequence but uses
+            // its own chip ID/revision pairs, vendor ID 0x1934, LDN 0x04 (0x02 for
+            // F71858) and 16-bit fan tach pairs at 0xA0/0xB0/0xC0/0xD0.
+            const char* fintekName = nullptr;
+            int fintekLdn = 0x04;
+            int fintekFans = 3;
+            if (id == 0x05 && rev == 0x07) { fintekName = "F71858"; fintekLdn = 0x02; fintekFans = 4; }
+            else if (id == 0x05 && rev == 0x41) { fintekName = "F71882"; fintekFans = 4; }
+            else if (id == 0x06 && rev == 0x01) { fintekName = "F71862"; }
+            else if (id == 0x07 && rev == 0x23) { fintekName = "F71889F"; }
+            else if (id == 0x08 && rev == 0x14) { fintekName = "F71869"; }
+            else if (id == 0x09 && rev == 0x01) { fintekName = "F71808E"; }
+            else if (id == 0x09 && rev == 0x09) { fintekName = "F71889ED"; }
+            else if (id == 0x10 && rev == 0x05) { fintekName = "F71889AD"; }
+            else if (id == 0x10 && rev == 0x07) { fintekName = "F71869A"; }
+            else if (id == 0x11 && rev == 0x06) { fintekName = "F71878AD"; }
+            if (fintekName) {
+                ULONG64 vin[2] = {0x23};
+                ULONG64 vout[2] = {};
+                bool vidOk = SUCCEEDED(g_lpc.Exec("ioctl_superio_inw", vin, 1, vout, 1)) &&
+                             ((uint16_t)(vout[0] & 0xFFFF) == 0x1934);
+                if (vidOk) {
+                    Log("LpcIO slot %d: Fintek %s vendor id ok", slot, fintekName);
+                    in[0] = 0x07; in[1] = (ULONG64)fintekLdn;
+                    g_lpc.Exec("ioctl_superio_outb", in, 2, nullptr, 0);
+                    in[0] = 0x60;
+                    if (SUCCEEDED(g_lpc.Exec("ioctl_superio_inw", in, 1, out, 1))) {
+                        uint16_t base = (uint16_t)(out[0] & 0xFFFF);
+                        HRESULT hrb = g_lpc.Exec("ioctl_find_bars", nullptr, 0, nullptr, 0);
+                        in[0] = cfgPort; in[1] = 0xAA;
+                        g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+                        Log("LpcIO slot %d: Fintek %s HM base=0x%04X find_bars hr=0x%08lX", slot, fintekName, base,
+                            (unsigned long)hrb);
+                        if (base >= 0x100 && SUCCEEDED(hrb)) {
+                            g_sioIsFintek = true;
+                            g_sioFanCount = fintekFans;
+                            g_sioChipId = id;
+                            g_sioChipRev = rev;
+                            g_sioBase = base;
+                            g_sioSlot = slot;
+                            g_sioCfgPort = (int)cfgPort;
+                            g_sioIndexPort = base + 5;
+                            g_sioDataPort = base + 6;
+                            g_cpuFanIndex = 0;
+                            g_sioReady = true;
+                            Log("Super I/O fan reader ready (Fintek %s slot=%d index=0x%04X data=0x%04X)",
+                                fintekName, slot, g_sioIndexPort, g_sioDataPort);
+                            continue;
+                        }
+                    } else {
+                        in[0] = cfgPort; in[1] = 0xAA;
+                        g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+                    }
+                    continue;
+                }
+            }
             bool supported = (id == 0xD4) || (id == 0xD3) || (id == 0xD8) || (id == 0xD5);
             if (!supported) {
                 in[0] = cfgPort; in[1] = 0xAA;
                 g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+                if (!g_sioReady) TryInitIteSuperIo(slot);
                 continue;
             }
             // Select hardware monitor logical device 0x0B
@@ -437,7 +584,7 @@ bool InitSuperIo() {
                     slot, id, rev, g_sioIndexPort, g_sioDataPort);
             }
         }
-        if (!g_sioReady) Log("LpcIO: no supported Nuvoton NCT679x chip found on slots 0/1");
+        if (!g_sioReady) Log("LpcIO: no supported Nuvoton NCT679x/ITE IT87xx chip found on slots 0/1");
     }
     return g_sioReady;
 }
@@ -445,30 +592,85 @@ bool InitSuperIo() {
 int ReadFanRpm(int* outIndex) {
     if (!g_sioReady) return -1;
     int rpms[7] = {};
-    static const int kFanRegs[7] = {0xB0, 0xB2, 0xB4, 0xB6, 0xB8, 0xBA, 0xCC};
     ScopedLock lock(g_lpcMutex);
     ULONG64 in[2];
     ULONG64 out[1];
-    // bank 4
-    in[0] = (ULONG64)g_sioIndexPort; in[1] = 0x4E;
-    if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) return -1;
-    in[1] = 4;
-    g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
     bool anyOk = false;
-    for (int i = 0; i < 7; ++i) {
-        in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)kFanRegs[i];
-        if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
-        in[0] = (ULONG64)g_sioDataPort;
-        if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
-        uint32_t hi = (uint32_t)out[0];
-        in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)(kFanRegs[i] + 1);
-        if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
-        in[0] = (ULONG64)g_sioDataPort;
-        if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
-        uint32_t lo = (uint32_t)out[0];
-        anyOk = true;
-        int count = (int)(((hi << 5) | (lo & 0x1F)) & 0x1FFF);
-        if (count >= 0x15 && count < 0x1FFF) rpms[i] = (int)(1.35e6 / count + 0.5);
+    if (g_sioIsIte) {
+        auto readReg = [&](uint8_t reg, uint8_t* val) -> bool {
+            in[0] = (ULONG64)g_sioIndexPort; in[1] = reg;
+            if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) return false;
+            in[0] = (ULONG64)g_sioDataPort;
+            if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) return false;
+            *val = (uint8_t)out[0];
+            return true;
+        };
+        auto writeReg = [&](uint8_t reg, uint8_t val) -> bool {
+            in[0] = (ULONG64)g_sioIndexPort; in[1] = reg;
+            if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) return false;
+            in[0] = (ULONG64)g_sioDataPort; in[1] = val;
+            return SUCCEEDED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0));
+        };
+        // IT8689E/IT8696E need bank 0 selected explicitly (bank bits in 0x06).
+        uint8_t bank = 0;
+        if (readReg(0x06, &bank)) {
+            uint8_t b0 = bank & 0x9F;
+            if (b0 != bank) writeReg(0x06, b0);
+        }
+        static const uint8_t kLo[6] = {0x0D, 0x0E, 0x0F, 0x80, 0x82, 0x4C};
+        static const uint8_t kHi[6] = {0x18, 0x19, 0x1A, 0x81, 0x83, 0x4D};
+        uint8_t modes = 0;
+        bool haveModes = readReg(0x0C, &modes);
+        for (int i = 0; i < 6; ++i) {
+            if (i == 3 && !(haveModes && (modes & (1 << 4)))) continue;
+            if (i == 4 && !(haveModes && (modes & (1 << 5)))) continue;
+            if (i == 5 && !(haveModes && (modes & (1 << 2)))) continue;
+            uint8_t lo = 0, hi = 0;
+            if (!readReg(kLo[i], &lo) || !readReg(kHi[i], &hi)) continue;
+            anyOk = true;
+            int count = (int)lo | ((int)hi << 8);
+            if (count > 0x3F && count < 0xFFFF) rpms[i] = (int)(1.35e6 / (count * 2.0) + 0.5);
+        }
+    } else if (g_sioIsFintek) {
+        static const uint8_t kFanRegs[4] = {0xA0, 0xB0, 0xC0, 0xD0};
+        int nf = g_sioFanCount > 4 ? 4 : g_sioFanCount;
+        for (int i = 0; i < nf; ++i) {
+            in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)kFanRegs[i];
+            if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
+            in[0] = (ULONG64)g_sioDataPort;
+            if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
+            uint32_t hi = (uint32_t)out[0];
+            in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)(kFanRegs[i] + 1);
+            if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
+            in[0] = (ULONG64)g_sioDataPort;
+            if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
+            uint32_t lo = (uint32_t)out[0];
+            anyOk = true;
+            int count = (int)((hi << 8) | lo);
+            if (count > 0 && count < 0x0FFF) rpms[i] = (int)(1.5e6 / count + 0.5);
+        }
+    } else {
+        static const int kFanRegs[7] = {0xB0, 0xB2, 0xB4, 0xB6, 0xB8, 0xBA, 0xCC};
+        // bank 4
+        in[0] = (ULONG64)g_sioIndexPort; in[1] = 0x4E;
+        if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) return -1;
+        in[1] = 4;
+        g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0);
+        for (int i = 0; i < 7; ++i) {
+            in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)kFanRegs[i];
+            if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
+            in[0] = (ULONG64)g_sioDataPort;
+            if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
+            uint32_t hi = (uint32_t)out[0];
+            in[0] = (ULONG64)g_sioIndexPort; in[1] = (ULONG64)(kFanRegs[i] + 1);
+            if (FAILED(g_lpc.Exec("ioctl_pio_outb", in, 2, nullptr, 0))) continue;
+            in[0] = (ULONG64)g_sioDataPort;
+            if (FAILED(g_lpc.Exec("ioctl_pio_inb", in, 1, out, 1))) continue;
+            uint32_t lo = (uint32_t)out[0];
+            anyOk = true;
+            int count = (int)(((hi << 5) | (lo & 0x1F)) & 0x1FFF);
+            if (count >= 0x15 && count < 0x1FFF) rpms[i] = (int)(1.35e6 / count + 0.5);
+        }
     }
     if (!anyOk) return -1;
     int chosen = -1;

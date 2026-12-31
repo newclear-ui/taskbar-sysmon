@@ -186,7 +186,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 - Windows 10/11 x64를 지원합니다. Windows 10에서는 클래식 작업표시줄(앱 버튼·뉴스/관심사·트레이) 앵커를 사용하며 Windows 11 XAML 여백 조정은 사용하지 않습니다.
 - v1과 동일: Windows 11 작업표시줄 XAML 항목이 아니라 같은 DWM 밴드의 창.
   - CPU 센서(온도·전력)는 AMD Ryzen(SMN/RAPL)과 Intel Core(MSR/RAPL)를 네이티브로 지원합니다.
-    팬 RPM은 Nuvoton NCT679x Super I/O에서만 읽으며, 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을
+    팬 RPM은 Nuvoton NCT679x / ITE IT87xx / Fintek F718xx Super I/O에서 읽으며, 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을
     자동으로 숨깁니다. Core Temp는 설치하거나 사용하지 않습니다.
   - GPU는 NVIDIA NVML / AMD ADL / Intel IGCL을 지원합니다. 각 제조사 그래픽 드라이버가 설치되어 있어야
     하며, 벤더 API가 값을 주지 않으면 Windows GPU Engine 카운터(PDH)로 사용률을 표시합니다.

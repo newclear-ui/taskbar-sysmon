@@ -16,7 +16,7 @@ PawnIO 드라이버는 Administrators/SYSTEM만 열 수 있기 때문에, 일반
 | CPU 패키지 전력 (W) — AMD | RAPL MSR `0xC0010299` (PWR_UNIT) + `0xC001029B` (PKG_ENERGY_STAT) 델타 | `AMDFamily17.bin` |
 | CPU 온도 (°C) — Intel | MSR `0x1B1` (PACKAGE_THERM_STATUS) / `0x19C` (THERM_STATUS) DTS, TjMax는 `0x1A2` (TEMPERATURE_TARGET) | `IntelMSR.bin` |
 | CPU 패키지 전력 (W) — Intel | RAPL MSR `0x606` (POWER_UNIT) + `0x611` (PKG_ENERGY_STATUS) 델타 | `IntelMSR.bin` |
-| CPU 팬 (RPM) | Super I/O Nuvoton NCT679x 13비트 tach (bank 4, 0x4B0…) — 슬롯 0(0x2E)/1(0x4E) 자동 탐색 (AMD/Intel 공통) | `LpcIO.bin` |
+| CPU 팬 (RPM) | Super I/O Nuvoton NCT679x 13비트 tach (bank 4) / ITE IT87xx 16비트 tach / Fintek F718xx 16비트 tach — 슬롯 0(0x2E)/1(0x4E) 자동 탐색 (AMD/Intel 공통) | `LpcIO.bin` |
 
 - CPU 벤더는 CPUID로 자동 판별하며, AMD는 `AMDFamily17.bin`, Intel은 `IntelMSR.bin`을 로드합니다.
   Core Temp는 설치하거나 사용하지 않습니다.
@@ -30,8 +30,8 @@ PawnIO 드라이버는 Administrators/SYSTEM만 열 수 있기 때문에, 일반
   - **14ITL** (Lenovo IdeaPad 3 14ITL6, i5-1135G7, 2026-12-31 검증):
     `IntelMSR.bin`으로 CPU 온도 45~51°C·패키지 전력 6~14W 확인, TjMax 100°C. 노트북 EC 팬은
     NCT679x가 아니어서 팬 RPM 없음 → 위젯이 팬 항목을 자동으로 숨김 (Core Temp 미실행)
-- CPU 팬 선택: 인덱스 1이 0이 아니면 인덱스 1, 아니면 첫 번째 비-0 팬.
-  (검증한 두 보드 모두 CPU_FAN이 인덱스 1)
+- CPU 팬 선택: Nuvoton은 인덱스 1 우선(아니면 첫 번째 비-0 팬), ITE IT8689E·Fintek F718xx는 인덱스 0(CPU Fan) 우선.
+  (검증한 두 Nuvoton 보드는 CPU_FAN이 인덱스 1, Gigabyte B650M K IT8689E는 CPU Fan이 인덱스 0)
 - TjMax(색상 임계값용): AMD는 CPUID family/model로 결정(Zen 3 Vermeer 90°C, Cezanne APU 95°C, 기타 95°C),
   Intel은 MSR `0x1A2` bits 23:16에서 읽습니다(실패 시 100°C). 서비스 시작 시 로그에 기록됩니다.
 
@@ -77,9 +77,24 @@ DACL: `SYSTEM`/`Administrators` 전체, `Authenticated Users` 읽기(`GR`).
 
 - CPU 온도·전력은 AMD Ryzen(AMDFamily17: Zen~Zen5)과 Intel Core(IntelMSR)를 네이티브로 지원합니다.
   Core Temp는 설치하거나 사용하지 않습니다.
-- Super I/O 팬 읽기는 Nuvoton NCT679x 계열(칩 ID 0xD3/0xD4/0xD5/0xD8)만 구현 — 노트북 EC 등은 미지원이며,
+- Super I/O 팬 읽기는 Nuvoton NCT679x 계열(칩 ID 0xD3/0xD4/0xD5/0xD8), ITE IT87xx 계열(IT8689E/IT8688E/IT8686E/IT8696E), Fintek F718xx 계열(F71858/F71862/F71869/F71869A/F71878AD/F71882/F71889AD/F71889ED/F71889F/F71808E)을 구현 — 노트북 EC 등은 미지원이며,
   팬 RPM을 읽을 수 없는 시스템에서는 위젯이 팬 항목을 표시에서 자동으로 제외합니다.
-- 팬 인덱스 고정(1 우선)은 검증한 두 보드 기준 경험적 선택입니다. 다른 보드는 설정으로 뺄 수 있습니다.
+- 팬 인덱스는 Nuvoton 검증 보드 기준 경험적 선택(1 우선), ITE IT8689E·Fintek F718xx는 CPU Fan(0) 우선입니다.
+
+## Super I/O 벤더 자료
+
+- **Nuvoton** — Super I/O Series: <https://www.nuvoton.com/products/cloud-computing/i-o/super-i-o-series/>
+  - NCT6796D-E 제품 페이지: <https://www.nuvoton.com/products/cloud-computing/i-o/super-i-o-series/nct6796d-e/> — 전압·팬 속도·온도 모니터링, SMART FAN I/IV 팬 제어, PECI/SB-TSI 지원 명시
+  - 구현 칩: NCT679x 계열(0xD3/0xD4/0xD5/0xD8), 13비트 tach bank 4
+- **ITE** — PC I/O & EC 제품군: <https://www.ite.com.tw/en/product/cate2>
+  - 구현 칩: IT8689E/IT8688E/IT8686E/IT8696E — ITE legacy Super I/O 설정 모드(0x87,0x01,0x55,0x55), Env Controller LDN 0x04, 16비트 tach
+  - 레지스터 구현 참고: Linux `drivers/hwmon/it87.c`, LibreHardwareMonitor `IT87XX.cs`
+  - Gigabyte B650M K는 ITE IT8689E 사용 (LibreHardwareMonitor 보드 매핑 기준)
+- **Fintek** — Super I/O (LPC): <https://www.fintek.com.tw/index.php/zh-tw/products/prod-sio/sio-lpc>
+  - 제품 목록: F71808E/F71869A/F71869E/F71883/F71889/F71889A/F71889E/F81801/F81803/F81865/F81866A/F81867 등
+  - 구현 칩: F71858/F71862/F71869/F71869A/F71878AD/F71882/F71889AD/F71889ED/F71889F/F71808E — vendor ID 0x1934, LDN 0x04(0x02 F71858), 16비트 tach 0xA0/0xB0/0xC0/0xD0
+- **Winbond (legacy W836xx)** — 공식 W83627DHG-P 데이터시트: <https://www.nuvoton.com/resource-files/DA00-WW83627DHG-P.pdf>
+  - 레거시 8비트 bank 방식 tach라 현재 미구현. 지원 예정 시 위 데이터시트와 Linux `w83627hf`/LHM `W836XX.cs` 기준으로 추가 예정
 
 ## 라이선스
 
