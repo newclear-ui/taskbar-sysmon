@@ -53,7 +53,7 @@ const wchar_t* kAboutWndClass = L"TaskbarSysMonV2AboutWnd";
 const wchar_t* kSettingsRegKey = L"Software\\TaskbarSysMon";
 const wchar_t* kRunRegKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
-const wchar_t* kAppVersion = L"0.1.6b";
+const wchar_t* kAppVersion = L"0.1.7";
 
 const UINT WM_APP_TRAY = WM_APP + 10;
 const UINT WM_APP_SUPERVISOR_STOPPED = WM_APP + 11;
