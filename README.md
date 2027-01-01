@@ -55,6 +55,18 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 - **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk`·무선 마우스 배터리 플러그인 포함. 설정 → `플러그인` 탭에서 플러그인별 표시 이름·컴팩트 표시·위치(`anchor`/`x`) 변경 가능. 사용·작성법·사용자 제작 플러그인 제출: [`docs/plugins.md`](docs/plugins.md)
 - **설정 섹션** — 설정 창을 `표시` / `플러그인` / `업데이트` 탭으로 분리
 
+### 플러그인
+
+작업표시줄에 외부 플러그인을 추가하고 이름·크기·위치를 설정할 수 있습니다. 자세한 사용법과 프로토콜은 아래 링크에서 확인하세요.
+
+| 링크 | 설명 |
+|---|---|
+| [플러그인 사용·작성 설명서](docs/plugins.md) | 설치, 프로토콜, 아이콘·톤, 설정·배치, 예제 |
+| [마우스 배터리 예제 소스](native/plugins/mouse_battery_plugin.cpp) · [설정](native/plugins/mouse.ini) | Attack Shark X11 / VXE R1 Pro Max 실제 HID 배터리 읽기 예제 |
+| [Disk 예제 소스](native/plugins/sample_plugin.cpp) · [설정](native/plugins/disk.ini) | 최소 C++ 플러그인 예제 (드라이브 사용률) |
+| [사용자 제작 플러그인 안내](community-plugins/README.md) | 제출 방법, 체크리스트, 폴더 규칙 |
+| [플러그인 제출하기](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) | GitHub Issue로 소스·설정을 첨부해 제출 |
+
 ### 스크린샷
 
 왼쪽 배치:
@@ -201,8 +213,20 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
 - **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
-- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes a `Disk` sample plugin. Guide and authoring reference: [`docs/plugins.md`](docs/plugins.md)
+- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk` and wireless mouse battery example plugins. Per-plugin taskbar name, compact size and position (`anchor`/`x`) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
 - **Settings sections** — Settings is split into `Display` / `Plugins` / `Update` tabs
+
+### Plugins
+
+External plugins can add any status to the taskbar; name, compact size and position are configurable in Settings. See the links below for details.
+
+| Link | Description |
+|---|---|
+| [Plugin guide & authoring reference](docs/plugins.md) | Install, protocol, icons/tones, settings/placement, examples |
+| [Mouse battery example source](native/plugins/mouse_battery_plugin.cpp) · [config](native/plugins/mouse.ini) | Real HID battery reader for Attack Shark X11 / VXE R1 Pro Max |
+| [Disk example source](native/plugins/sample_plugin.cpp) · [config](native/plugins/disk.ini) | Minimal C++ plugin example (drive usage) |
+| [Community plugin guide](community-plugins/README.md) | Submission rules, checklist, folder layout |
+| [Submit a plugin](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) | Attach source + config via GitHub Issue |
 
 ### Screenshots
 
