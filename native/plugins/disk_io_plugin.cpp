@@ -11,11 +11,13 @@
 //   \PhysicalDisk(*)\Disk Read Bytes/sec
 //   \PhysicalDisk(*)\Disk Write Bytes/sec
 //
-// Select a disk with args in the plugin .ini:
-//   args=-disk C:     (drive letter; default: the Windows system drive)
-//   args=-disk 0      (physical disk number)
+// By default the plugin emits two items (write, read) for every physical disk
+// (up to 8 disks / 16 items). Use Settings -> Plugins -> Select items to show
+// only the disk(s) you want. Optionally narrow in the plugin .ini:
+//   args=-disk C:     (drive letter filter)
+//   args=-disk 0      (physical disk number filter)
 //
-// The label includes the PDH instance, e.g. "Disk 0 (C: D:)", so it is clear
+// The label includes the PDH instance, e.g. "Disk 4 (C:)", so it is clear
 // which disk is being shown. This plugin is read-only and needs no admin rights.
 #include <windows.h>
 #include <pdh.h>
@@ -209,67 +211,55 @@ bool ValidValue(const PDH_FMT_COUNTERVALUE& value) {
 void BuildAndEmit(const CounterArray& reads, const CounterArray& writes, const std::wstring& selector) {
     const int n = static_cast<int>(std::min(reads.count, static_cast<DWORD>(0x7fffffff)));
     const auto* readItems = reads.Items();
-    int selected = -1;
-    std::wstring selectedInstance;
+    const auto* writeItems = writes.Items();
+    const int wn = static_cast<int>(std::min(writes.count, static_cast<DWORD>(0x7fffffff)));
 
-    if (!selector.empty()) {
-        for (int i = 0; i < n; ++i) {
-            if (readItems[i].szName && InstanceMatches(readItems[i].szName, selector)) {
-                selected = i;
-                selectedInstance = readItems[i].szName;
-                break;
+    auto findWrite = [&](const std::wstring& instance) -> double {
+        for (int i = 0; i < wn; ++i) {
+            if (writeItems[i].szName && _wcsicmp(writeItems[i].szName, instance.c_str()) == 0) {
+                if (ValidValue(writeItems[i].FmtValue)) return writeItems[i].FmtValue.doubleValue;
+                return 0.0;
             }
         }
-    } else {
-        std::wstring sysDrive = SystemDriveLetter();
-        for (int i = 0; i < n; ++i) {
-            if (readItems[i].szName && InstanceMatches(readItems[i].szName, sysDrive)) {
-                selected = i;
-                selectedInstance = readItems[i].szName;
-                break;
-            }
-        }
-        if (selected < 0) {
-            for (int i = 0; i < n; ++i) {
-                std::wstring name = readItems[i].szName ? TrimW(readItems[i].szName) : L"";
-                if (!name.empty() && _wcsicmp(name.c_str(), L"_Total") != 0) {
-                    selected = i;
-                    selectedInstance = name;
-                    break;
-                }
-            }
-        }
+        return 0.0;
+    };
+
+    // By default emit every physical disk so Settings -> Plugins -> Select items
+    // can enable only the disk(s) the user wants. args=-disk narrows it optionally.
+    // Each disk is emitted as a pair: first write (top row), then read (bottom row).
+    // Max 16 items per plugin = up to 8 disks.
+    std::string out;
+    int emitted = 0;
+    for (int i = 0; i < n && emitted < 8; ++i) {
+        if (!readItems[i].szName) continue;
+        std::wstring instance = readItems[i].szName;
+        std::wstring trimmed = TrimW(instance);
+        if (trimmed.empty() || _wcsicmp(trimmed.c_str(), L"_Total") == 0) continue;
+        if (!selector.empty() && !InstanceMatches(instance, selector)) continue;
+
+        double readBps = ValidValue(readItems[i].FmtValue) ? readItems[i].FmtValue.doubleValue : 0.0;
+        double writeBps = findWrite(instance);
+        if (readBps < 0.0) readBps = 0.0;
+        if (writeBps < 0.0) writeBps = 0.0;
+
+        std::wstring label = DiskLabelFromInstance(instance);
+        if (label.size() > 63) label.resize(63);
+        out += "ITEM|disk|good|";
+        out += WideToUtf8(label);
+        out += "|W ";
+        out += FormatSpeed(writeBps); // top row: write
+        out += "\nITEM|disk|good|";
+        out += WideToUtf8(label);
+        out += "|R ";
+        out += FormatSpeed(readBps); // bottom row: read
+        out += "\n";
+        ++emitted;
     }
-
-    if (selected < 0) {
+    if (emitted == 0) {
         EmitBlock("END\n");
         return;
     }
-
-    double readBps = ValidValue(readItems[selected].FmtValue) ? readItems[selected].FmtValue.doubleValue : 0.0;
-    double writeBps = 0.0;
-    const auto* writeItems = writes.Items();
-    int wn = static_cast<int>(std::min(writes.count, static_cast<DWORD>(0x7fffffff)));
-    for (int i = 0; i < wn; ++i) {
-        if (writeItems[i].szName && _wcsicmp(writeItems[i].szName, selectedInstance.c_str()) == 0) {
-            if (ValidValue(writeItems[i].FmtValue)) writeBps = writeItems[i].FmtValue.doubleValue;
-            break;
-        }
-    }
-    if (readBps < 0.0) readBps = 0.0;
-    if (writeBps < 0.0) writeBps = 0.0;
-
-    std::wstring label = DiskLabelFromInstance(selectedInstance);
-    if (label.size() > 63) label.resize(63);
-    std::string out = "ITEM|disk|good|";
-    out += WideToUtf8(label);
-    out += "|W ";
-    out += FormatSpeed(writeBps); // top row: write
-    out += "\nITEM|disk|good|";
-    out += WideToUtf8(label);
-    out += "|R ";
-    out += FormatSpeed(readBps); // bottom row: read
-    out += "\nEND\n";
+    out += "END\n";
     EmitBlock(out);
 }
 

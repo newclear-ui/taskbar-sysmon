@@ -53,7 +53,7 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 - **로그 보기** — 설정 창에서 로그 폴더를 열고 최근 로그 파일 선택. 파일당 256KB 제한, 사용자 경로 미기록, 포터블은 실행 폴더의 `logs`에 저장
 - **피드백** — 트레이 우클릭 → `로그 보내기...`: 설명을 입력하면 로그 파일을 만들고, `이메일로 보내기`(newclear@gmail.com) 또는 설명·환경이 미리 채워진 `GitHub로 보내기` 이슈 페이지를 엽니다. 사용자 이메일 입력은 필요 없으며(GitHub 계정 사용), 로그 파일은 로컬에만 생성되어 보내기 전에 직접 첨부합니다.
 - **자동 업데이트** — 기본 꺼짐. 켜면 GitHub 최신 릴리스를 주기적으로 확인하고 설치본을 내려받아 SHA-256 검증 후 실행 (UAC 승인 필요). 포터블은 확인만 하고 수동 설치 안내. 설정 → `업데이트` 탭에서 on/off 및 `지금 확인` (`autoUpdate`, 기본 0)
-- **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk`·무선 마우스 배터리 플러그인 포함. 설정 → `플러그인` 탭에서 플러그인별 표시 이름·컴팩트 표시·위치(`anchor`/`x`) 변경 가능. 사용·작성법·사용자 제작 플러그인 제출: [`docs/plugins.md`](docs/plugins.md)
+- **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk`·무선 마우스 배터리·Disk I/O·Network I/O 플러그인 포함. 설정 → `플러그인` 탭에서 플러그인별 표시 이름·컴팩트·2줄 표시·위치(`anchor`/`x`)와 표시할 항목(디스크/네트워크 어댑터 선택) 변경 가능. 사용·작성법·사용자 제작 플러그인 제출: [`docs/plugins.md`](docs/plugins.md)
 - **설정 섹션** — 설정 창을 `표시` / `플러그인` / `업데이트` 탭으로 분리
 
 ### 플러그인
@@ -217,7 +217,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **Low overhead** — updates every second, redraws only when values change
 - **Feedback** — tray right-click → `Send log...`: enter an optional description; the app creates a local log report, then opens either an email to newclear@gmail.com (`Send via email`) or a GitHub issue page prefilled with your description and environment (`Send via GitHub`). No email address entry is required (GitHub uses your account), and the log file stays local until you attach it.
 - **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
-- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk` and wireless mouse battery example plugins. Per-plugin taskbar name, compact size and position (`anchor`/`x`) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
+- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk`, wireless mouse battery, Disk I/O and Network I/O example plugins. Per-plugin taskbar name, compact size, 2-row layout, position (`anchor`/`x`) and visible items (select disks / network adapters) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
 - **Settings sections** — Settings is split into `Display` / `Plugins` / `Update` tabs
 
 ### Plugins
@@ -287,7 +287,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **Right-click tray icon**: `Settings...`, `Check for updates...`, `Send log...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
-- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
+- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/2 rows/position, item selection, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
   GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, automatic updates, shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.

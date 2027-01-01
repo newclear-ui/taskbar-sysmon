@@ -51,7 +51,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 - **View log** — opens the log folder from Settings and selects the latest log. 256 KB per file, no user paths recorded, portable keeps logs in `logs\` next to the app
 - **Feedback** — tray right-click → `Send log...`: enter an optional description; the app creates a local log report, then opens either an email to newclear@gmail.com (`Send via email`) or a GitHub issue page prefilled with your description and environment (`Send via GitHub`). No email address entry is required (GitHub uses your account), and the log file stays local until you attach it.
 - **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
-- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk` and wireless mouse battery example plugins. Per-plugin taskbar name, compact size and position (`anchor`/`x`) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
+- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk`, wireless mouse battery, Disk I/O and Network I/O example plugins. Per-plugin taskbar name, compact size, 2-row layout, position (`anchor`/`x`) and visible items (select disks / network adapters) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
 - **Settings sections** — Settings is split into `Display` / `Plugins` / `Update` tabs
 
 ## Plugins
@@ -121,7 +121,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **Right-click tray icon**: `Settings...`, `Check for updates...`, `Send log...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
-- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
+- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/2 rows/position, item selection, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
   GPU visibility on/off, GPU selection, fan as %, memory as %, language (Korean / English), run at Windows startup,
   automatic updates, shift Start/apps left on right placement

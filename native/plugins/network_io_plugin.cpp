@@ -8,8 +8,10 @@
 // Reads per-interface byte counters with GetIfTable2 (iphlpapi) and computes
 // one-second deltas. Only active Ethernet / Wi-Fi interfaces are considered.
 //
-// Select an adapter with args in the plugin .ini:
-//   args=                         (auto: active adapter with the most traffic)
+// By default the plugin emits items (upload, download) for every active
+// Ethernet / Wi-Fi adapter (up to 8 adapters / 16 items). Use Settings ->
+// Plugins -> Select items to show only the adapter(s) you want. Optionally
+// narrow in the plugin .ini:
 //   args=-adapter "Wi-Fi"         (matches alias or description, case-insensitive)
 //   args=-adapter 12              (interface index)
 //
@@ -220,41 +222,32 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             continue;
         }
 
-        int chosen = -1;
-        if (!selector.empty()) {
-            for (int i = 0; i < static_cast<int>(adapters.size()); ++i) {
-                if (SelectorMatches(adapters[static_cast<size_t>(i)], selector)) {
-                    chosen = i;
-                    break;
-                }
-            }
-        } else {
-            unsigned long long best = 0;
-            for (int i = 0; i < static_cast<int>(adapters.size()); ++i) {
-                const auto& a = adapters[static_cast<size_t>(i)];
-                unsigned long long total = a.inDelta + a.outDelta;
-                if (chosen < 0 || total > best) {
-                    chosen = i;
-                    best = total;
-                }
-            }
+        // By default emit every active adapter so Settings -> Plugins -> Select
+        // items can enable only the desired LAN/Wi-Fi device. args=-adapter
+        // optionally narrows the list. Each adapter is a pair: upload (top),
+        // download (bottom). Max 16 items per plugin = up to 8 adapters.
+        std::string out;
+        int emitted = 0;
+        for (const auto& a : adapters) {
+            if (emitted >= 8) break;
+            if (!selector.empty() && !SelectorMatches(a, selector)) continue;
+            std::wstring label = BuildLabel(a);
+            out += "ITEM|dot|good|";
+            out += WideToUtf8(label);
+            out += "|↑ ";
+            out += FormatSpeed(static_cast<double>(a.outDelta)); // top row: upload
+            out += "\nITEM|dot|good|";
+            out += WideToUtf8(label);
+            out += "|↓ ";
+            out += FormatSpeed(static_cast<double>(a.inDelta)); // bottom row: download
+            out += "\n";
+            ++emitted;
         }
-        if (chosen < 0) {
+        if (emitted == 0) {
             EmitBlock("END\n");
             continue;
         }
-
-        const AdapterSnap& a = adapters[static_cast<size_t>(chosen)];
-        std::wstring label = BuildLabel(a);
-        std::string out = "ITEM|dot|good|";
-        out += WideToUtf8(label);
-        out += "|↑ ";
-        out += FormatSpeed(static_cast<double>(a.outDelta)); // top row: upload
-        out += "\nITEM|dot|good|";
-        out += WideToUtf8(label);
-        out += "|↓ ";
-        out += FormatSpeed(static_cast<double>(a.inDelta)); // bottom row: download
-        out += "\nEND\n";
+        out += "END\n";
         EmitBlock(out);
     }
 }

@@ -10,9 +10,9 @@ namespace tsmplugin {
 
 constexpr wchar_t kShmName[] = L"Local\\TaskbarSysMonPlugins_v1";
 constexpr uint32_t kMagic = 0x54535031u; // "TSP1"
-constexpr uint32_t kVersion = 3u;
+constexpr uint32_t kVersion = 4u;
 constexpr int kMaxPlugins = 8;
-constexpr int kMaxItems = 8;
+constexpr int kMaxItems = 16;
 constexpr int kMaxId = 32;
 constexpr int kMaxName = 48;
 constexpr int kMaxIcon = 16;

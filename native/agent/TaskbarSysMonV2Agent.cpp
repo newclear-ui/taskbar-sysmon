@@ -51,6 +51,7 @@ const wchar_t* kTrayWndClass = L"TaskbarSysMonV2AgentTrayWnd";
 const wchar_t* kSettingsWndClass = L"TaskbarSysMonV2SettingsWnd";
 const wchar_t* kAboutWndClass = L"TaskbarSysMonV2AboutWnd";
 const wchar_t* kFeedbackWndClass = L"TaskbarSysMonV2FeedbackWnd";
+const wchar_t* kPluginItemsWndClass = L"TaskbarSysMonV2PluginItemsWnd";
 const wchar_t* kSettingsRegKey = L"Software\\TaskbarSysMon";
 const wchar_t* kRunRegKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
@@ -108,6 +109,9 @@ const int IDC_SET_PLUGINANCHOR = 2043;
 const int IDC_SET_PLUGINX = 2044;
 const int IDC_SET_PLUGINCOMMUNITY = 2045;
 const int IDC_SET_PLUGIN_STACK = 2046;
+const int IDC_SET_PLUGINITEMS = 2047;
+const int IDC_PLUGINITEM_CHECK0 = 2300;
+const int kMaxPluginItemChoices = 16;
 const int IDC_SET_PLUGINROW0 = 2100;
 const int kMaxPluginRows = 8;
 const int IDC_ABOUT_CLOSE = 2020;
@@ -122,6 +126,10 @@ HWND g_hTrayWnd = nullptr;
 HWND g_hSettingsWnd = nullptr;
 HWND g_hAboutWnd = nullptr;
 HWND g_hFeedbackWnd = nullptr;
+HWND g_hPluginItemsWnd = nullptr;
+std::wstring g_itemsDialogPluginId;
+std::vector<std::wstring> g_itemsDialogLabels;
+std::vector<bool> g_itemsDialogChecked;
 HANDLE g_supStopEvent = nullptr;
 HANDLE g_supervisorThread = nullptr;
 NOTIFYICONDATAW g_nid{};
@@ -140,6 +148,7 @@ std::wstring g_pendingStatus;
 void OpenSettingsWindow();
 void OpenAboutWindow();
 void OpenFeedbackWindow(HWND owner);
+void OpenPluginItemsWindow(HWND owner, const std::wstring& pluginId);
 void RefreshTrayIconTip();
 
 inline const wchar_t* T(const wchar_t* ko, const wchar_t* en) { return g_english ? en : ko; }
@@ -319,7 +328,9 @@ struct PluginConfig {
     int order = 100;
     bool enabled = true;
     bool compact = false;
-    bool stack = false; // stack first two items vertically (top = item 0, bottom = item 1)
+    bool stack = false; // stack item pairs vertically (top = write/upload, bottom = read/download)
+    bool hasItemFilter = false;
+    std::vector<std::wstring> itemFilter; // labels allowed to be published (empty filter hides all)
 };
 
 PluginConfig LoadPluginConfig(const std::wstring& path) {
@@ -489,6 +500,72 @@ bool SetPluginStackValue(const std::wstring& id, bool stack) {
     return RegistryWriteDword(kPluginStackKey, id, stack ? 1u : 0u);
 }
 
+const wchar_t* kPluginItemsKey = L"Software\\TaskbarSysMon\\PluginItems";
+
+bool RegistryReadMultiString(const wchar_t* subkey, const std::wstring& name, std::vector<std::wstring>* out) {
+    if (out) out->clear();
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+    DWORD type = 0, cb = 0;
+    LONG rc = RegQueryValueExW(key, name.c_str(), nullptr, &type, nullptr, &cb);
+    if (rc != ERROR_SUCCESS || type != REG_MULTI_SZ || cb < sizeof(wchar_t) * 2) {
+        RegCloseKey(key);
+        return false;
+    }
+    std::vector<wchar_t> buffer(cb / sizeof(wchar_t) + 2, L'\0');
+    rc = RegQueryValueExW(key, name.c_str(), nullptr, &type, reinterpret_cast<LPBYTE>(buffer.data()), &cb);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS) return false;
+    size_t i = 0;
+    while (i < buffer.size()) {
+        size_t start = i;
+        while (i < buffer.size() && buffer[i] != L'\0') ++i;
+        if (i == start) break; // double NUL terminator
+        if (out) out->push_back(std::wstring(buffer.data() + start, i - start));
+        ++i;
+    }
+    return true;
+}
+
+bool RegistryWriteMultiString(const wchar_t* subkey, const std::wstring& name,
+                              const std::vector<std::wstring>& values) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return false;
+    std::vector<wchar_t> buffer;
+    for (const auto& v : values) {
+        buffer.insert(buffer.end(), v.begin(), v.end());
+        buffer.push_back(L'\0');
+    }
+    buffer.push_back(L'\0');
+    if (buffer.size() < 2) buffer.push_back(L'\0');
+    LONG rc = RegSetValueExW(key, name.c_str(), 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(buffer.data()),
+                             static_cast<DWORD>(buffer.size() * sizeof(wchar_t)));
+    RegCloseKey(key);
+    return rc == ERROR_SUCCESS;
+}
+
+bool RegistryDeleteValue(const wchar_t* subkey, const std::wstring& name) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) return true;
+    LONG rc = RegDeleteValueW(key, name.c_str());
+    RegCloseKey(key);
+    return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND;
+}
+
+bool PluginItemsValue(const std::wstring& id, std::vector<std::wstring>* out) {
+    return RegistryReadMultiString(kPluginItemsKey, id, out);
+}
+
+bool SetPluginItemsValue(const std::wstring& id, const std::vector<std::wstring>& labels) {
+    return RegistryWriteMultiString(kPluginItemsKey, id, labels);
+}
+
+bool ClearPluginItemsValue(const std::wstring& id) {
+    return RegistryDeleteValue(kPluginItemsKey, id);
+}
+
 const wchar_t* kPluginAnchorKey = L"Software\\TaskbarSysMon\\PluginAnchor";
 const wchar_t* kPluginXKey = L"Software\\TaskbarSysMon\\PluginX";
 
@@ -546,6 +623,11 @@ void CollectPluginConfigs(const std::wstring& dir, std::map<std::wstring, Plugin
         if (PluginCompactValue(c.id, &compact)) c.compact = compact;
         bool stack = false;
         if (PluginStackValue(c.id, &stack)) c.stack = stack;
+        std::vector<std::wstring> itemFilter;
+        if (PluginItemsValue(c.id, &itemFilter)) {
+            c.hasItemFilter = true;
+            c.itemFilter = itemFilter;
+        }
         std::wstring anchorOverride;
         if (PluginAnchorOverride(c.id, &anchorOverride)) c.anchor = anchorOverride;
         int xOverride = 0;
@@ -736,10 +818,26 @@ void PublishPlugins(tsmplugin::StateShm* view) {
             p.stack = rt->cfg.stack ? 1 : 0;
             const std::vector<std::wstring> aliases = SplitPluginLabels(rt->cfg.labelOverride);
             std::lock_guard<std::mutex> lock2(rt->mtx);
-            int n = static_cast<int>(std::min<size_t>(rt->items.size(), tsmplugin::kMaxItems));
+            std::vector<const PluginItem*> visible;
+            visible.reserve(rt->items.size());
+            for (const auto& it : rt->items) {
+                if (rt->cfg.hasItemFilter) {
+                    bool allowed = false;
+                    for (const auto& label : rt->cfg.itemFilter) {
+                        if (_wcsicmp(label.c_str(), it.label.c_str()) == 0) {
+                            allowed = true;
+                            break;
+                        }
+                    }
+                    if (!allowed) continue;
+                }
+                visible.push_back(&it);
+                if (visible.size() >= static_cast<size_t>(tsmplugin::kMaxItems)) break;
+            }
+            int n = static_cast<int>(visible.size());
             p.itemCount = n;
             for (int i = 0; i < n; ++i) {
-                const auto& it = rt->items[static_cast<size_t>(i)];
+                const auto& it = *visible[static_cast<size_t>(i)];
                 std::wstring label = it.label;
                 size_t index = static_cast<size_t>(i);
                 if (index < aliases.size() && !aliases[index].empty()) label = aliases[index];
@@ -2337,10 +2435,12 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                          436, 136, 0, f);
             MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"편집할 플러그인:", L"Plugin:"), SS_LEFT, 28, 397, 96, 18, 0, f);
             HWND editCombo = MakePageCtrl(1, hwnd, 0, L"COMBOBOX", L"",
-                                          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 128, 392, 156, 200,
+                                          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 124, 392, 144, 200,
                                           IDC_SET_PLUGINEDITCOMBO, f);
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"작게 표시 (컴팩트)", L"Compact size"),
-                         BS_AUTOCHECKBOX | WS_TABSTOP, 296, 395, 140, 22, IDC_SET_PLUGINCOMPACT, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"컴팩트", L"Compact"),
+                         BS_AUTOCHECKBOX | WS_TABSTOP, 274, 395, 82, 22, IDC_SET_PLUGINCOMPACT, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"항목 선택", L"Items..."),
+                         BS_PUSHBUTTON | WS_TABSTOP, 362, 392, 78, 24, IDC_SET_PLUGINITEMS, f);
             MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"위치:", L"Position:"), SS_LEFT, 28, 423, 40, 18, 0, f);
             HWND anchorCombo = MakePageCtrl(1, hwnd, 0, L"COMBOBOX", L"",
                                             CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 70, 418, 150, 220,
@@ -2484,6 +2584,12 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             } else if (id == IDC_SET_PLUGINANCHOR && code == CBN_SELCHANGE) {
                 bool custom = SendDlgItemMessageW(hwnd, IDC_SET_PLUGINANCHOR, CB_GETCURSEL, 0, 0) == 4;
                 EnableWindow(GetDlgItem(hwnd, IDC_SET_PLUGINX), custom);
+            } else if (id == IDC_SET_PLUGINITEMS) {
+                HWND combo = GetDlgItem(hwnd, IDC_SET_PLUGINEDITCOMBO);
+                int sel = combo ? static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0)) : -1;
+                if (sel >= 0 && sel < g_pluginRowCount && !g_pluginRowIds[static_cast<size_t>(sel)].empty()) {
+                    OpenPluginItemsWindow(hwnd, g_pluginRowIds[static_cast<size_t>(sel)]);
+                }
             } else if (id == IDC_SET_PLUGINHELP) {
                 ShellExecuteW(nullptr, L"open",
                               L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/docs/plugins.md", nullptr,
@@ -2974,6 +3080,108 @@ LRESULT CALLBACK FeedbackWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+// ============================================================================
+// Per-plugin item selector (choose which disks / adapters / devices to show)
+// ============================================================================
+std::vector<std::wstring> CollectPluginItemLabels(const std::wstring& pluginId) {
+    std::vector<std::wstring> labels;
+    std::lock_guard<std::mutex> lock(g_pluginMutex);
+    for (const auto& rt : g_pluginRuntimes) {
+        if (rt->cfg.id != pluginId) continue;
+        std::lock_guard<std::mutex> lock2(rt->mtx);
+        for (const auto& it : rt->items) {
+            if (it.label.empty()) continue;
+            bool exists = false;
+            for (const auto& existing : labels) {
+                if (_wcsicmp(existing.c_str(), it.label.c_str()) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) labels.push_back(it.label);
+            if (labels.size() >= static_cast<size_t>(kMaxPluginItemChoices)) break;
+        }
+        break;
+    }
+    return labels;
+}
+
+bool LabelInList(const std::vector<std::wstring>& list, const std::wstring& label) {
+    for (const auto& item : list) {
+        if (_wcsicmp(item.c_str(), label.c_str()) == 0) return true;
+    }
+    return false;
+}
+
+LRESULT CALLBACK PluginItemsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            HFONT f = g_uiFont ? g_uiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            MakeCtrl(hwnd, 0, L"STATIC",
+                     T(L"작업표시줄에 표시할 항목을 체크하세요.\n체크한 항목만 표시됩니다.",
+                       L"Check the items to show on the taskbar.\nOnly checked items are displayed."),
+                     SS_LEFT, 16, 14, 388, 36, 0, f);
+            int count = static_cast<int>(g_itemsDialogLabels.size());
+            for (int i = 0; i < count && i < kMaxPluginItemChoices; ++i) {
+                HWND chk = MakeCtrl(hwnd, 0, L"BUTTON", g_itemsDialogLabels[static_cast<size_t>(i)].c_str(),
+                                    BS_AUTOCHECKBOX | WS_TABSTOP, 24, 54 + i * 24, 372, 22,
+                                    IDC_PLUGINITEM_CHECK0 + i, f);
+                if (chk && i < static_cast<int>(g_itemsDialogChecked.size()) &&
+                    g_itemsDialogChecked[static_cast<size_t>(i)]) {
+                    CheckDlgButton(hwnd, IDC_PLUGINITEM_CHECK0 + i, BST_CHECKED);
+                }
+            }
+            int buttonY = 64 + count * 24;
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"확인", L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, 238, buttonY, 80, 28, IDOK,
+                     f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 324, buttonY, 80, 28,
+                     IDCANCEL, f);
+            return 0;
+        }
+        case WM_COMMAND: {
+            int id = LOWORD(wParam);
+            if (id == IDOK && !g_itemsDialogPluginId.empty()) {
+                std::vector<std::wstring> selected;
+                int total = static_cast<int>(g_itemsDialogLabels.size());
+                for (int i = 0; i < total && i < kMaxPluginItemChoices; ++i) {
+                    if (IsDlgButtonChecked(hwnd, IDC_PLUGINITEM_CHECK0 + i) == BST_CHECKED) {
+                        selected.push_back(g_itemsDialogLabels[static_cast<size_t>(i)]);
+                    }
+                }
+                bool ok = true;
+                if (static_cast<int>(selected.size()) == total) {
+                    ok = ClearPluginItemsValue(g_itemsDialogPluginId);
+                } else {
+                    ok = SetPluginItemsValue(g_itemsDialogPluginId, selected);
+                }
+                Log(L"plugin: items id=%ls shown=%d/%d ok=%d", g_itemsDialogPluginId.c_str(),
+                    static_cast<int>(selected.size()), total, ok ? 1 : 0);
+                DestroyWindow(hwnd);
+            } else if (id == IDCANCEL) {
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            if (g_hPluginItemsWnd == hwnd) {
+                g_hPluginItemsWnd = nullptr;
+                g_itemsDialogPluginId.clear();
+                g_itemsDialogLabels.clear();
+                g_itemsDialogChecked.clear();
+            }
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 void EnsureUiClasses() {
     static bool done = false;
     if (done) return;
@@ -2993,6 +3201,9 @@ void EnsureUiClasses() {
     RegisterClassW(&wc);
     wc.lpfnWndProc = FeedbackWndProc;
     wc.lpszClassName = kFeedbackWndClass;
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = PluginItemsWndProc;
+    wc.lpszClassName = kPluginItemsWndClass;
     RegisterClassW(&wc);
 }
 
@@ -3082,6 +3293,42 @@ void OpenFeedbackWindow(HWND owner) {
     g_hFeedbackWnd = h;
     BringToFront(h);
     if (HWND edit = GetDlgItem(h, IDC_FEEDBACK_MESSAGE)) SetFocus(edit);
+}
+
+void OpenPluginItemsWindow(HWND owner, const std::wstring& pluginId) {
+    if (g_hPluginItemsWnd && IsWindow(g_hPluginItemsWnd)) {
+        BringToFront(g_hPluginItemsWnd);
+        return;
+    }
+    LoadLanguage();
+    EnsureUiClasses();
+    std::vector<std::wstring> labels = CollectPluginItemLabels(pluginId);
+    if (labels.empty()) {
+        MessageBoxW(owner ? owner : g_hTrayWnd,
+                    T(L"표시할 항목이 아직 없습니다.\n설정 → 플러그인에서 플러그인을 먼저 체크한 뒤 약 2초 후 다시 눌러 주세요.",
+                      L"No items are available yet.\nEnable the plugin in Settings → Plugins, wait about 2 seconds, then try again."),
+                    L"Taskbar SysMon", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (labels.size() > static_cast<size_t>(kMaxPluginItemChoices)) labels.resize(kMaxPluginItemChoices);
+    std::vector<std::wstring> filter;
+    bool hasFilter = PluginItemsValue(pluginId, &filter);
+    g_itemsDialogPluginId = pluginId;
+    g_itemsDialogLabels = labels;
+    g_itemsDialogChecked.clear();
+    for (const auto& label : labels) {
+        g_itemsDialogChecked.push_back(!hasFilter || LabelInList(filter, label));
+    }
+    int count = static_cast<int>(labels.size());
+    int clientH = 64 + count * 24 + 28 + 16;
+    HWND h = CreateFixedWindow(kPluginItemsWndClass, T(L"표시할 항목 선택", L"Select items"), 420, clientH,
+                               owner ? owner : g_hTrayWnd);
+    if (!h) {
+        Log(L"plugin items window creation failed gle=%lu", GetLastError());
+        return;
+    }
+    g_hPluginItemsWnd = h;
+    BringToFront(h);
 }
 
 // ============================================================================
@@ -3270,6 +3517,7 @@ int cmdRun() {
             if (g_hSettingsWnd && IsWindow(g_hSettingsWnd) && IsDialogMessageW(g_hSettingsWnd, &msg)) continue;
             if (g_hAboutWnd && IsWindow(g_hAboutWnd) && IsDialogMessageW(g_hAboutWnd, &msg)) continue;
             if (g_hFeedbackWnd && IsWindow(g_hFeedbackWnd) && IsDialogMessageW(g_hFeedbackWnd, &msg)) continue;
+            if (g_hPluginItemsWnd && IsWindow(g_hPluginItemsWnd) && IsDialogMessageW(g_hPluginItemsWnd, &msg)) continue;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

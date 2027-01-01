@@ -69,8 +69,8 @@ order=100
 
 ### 2. 배치 위치 (`anchor`)
 
-- `left` — 작업표시줄 왼쪽 슬롯(날씨/위젯 오른쪽). 메인 위젯이 왼쪽에 있으면 겹치지 않게 그 오른쪽으로 밀립니다.
-- `right` — 오른쪽 슬롯(앱 아이콘과 트레이 사이). 공간이 부족하면 왼쪽으로 밀거나 겹치지 않게 재배치됩니다.
+- `left` — 작업표시줄 왼쪽 슬롯(날씨/위젯 오른쪽, 시작 버튼 왼쪽). 메인 위젯이 왼쪽에 있으면 겹치지 않게 그 오른쪽으로 밀립니다. 왼쪽 슬롯에 공간이 부족하면 오른쪽 슬롯으로 대체 배치됩니다.
+- `right` — 오른쪽 슬롯(앱 아이콘과 트레이 사이). 슬롯 공간이 부족하면 앱 아이콘을 가리지 않고 왼쪽 슬롯으로 대체 배치되며, 양쪽 모두 공간이 없으면 작업표시줄을 가리지 않도록 숨겨집니다.
 - `main-left` / `main-right` — 메인 CPU/GPU 위젯 바로 왼쪽/오른쪽에 붙여 배치합니다.
 - `custom` — 작업표시줄 왼쪽 끝에서 `x`(논리 px) 위치에 자유 배치합니다. (예: 왼쪽에 기기 상태 플러그인, 오른쪽에 메인 위젯)
 
@@ -107,7 +107,7 @@ END
 - `tone`: `good`(민트), `warn`(호박색), `high`(주황), `critical`(빨강), `neutral`(밝은 회색)
 - `label`: 표시 이름 (최대 63자)
 - `value`: 표시 값 (최대 31자, 예: `40%`, `96%`, `1.2TB`)
-- 한 플러그인당 최대 8개 아이템, 전체 플러그인 최대 8개까지 표시합니다.
+- 한 플러그인당 최대 16개 아이템, 전체 플러그인 최대 8개까지 표시합니다. (2줄 표시 모드에서는 2개씩 한 칸으로 묶여 옆으로 나열됩니다.)
 - `|` 문자는 필드 구분자이므로 label/value 안에 넣지 마세요.
 
 ### 4. 플러그인 작성 예
@@ -198,7 +198,7 @@ END
 
 #### 예 5: 디스크 읽기/쓰기 속도 플러그인 (`disk_io_plugin.cpp`)
 
-[`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp)는 Windows PDH 카운터(`\PhysicalDisk(*)\Disk Read Bytes/sec`, `Disk Write Bytes/sec`)로 선택한 물리 디스크의 읽기·쓰기 속도를 표시합니다. 함께 배포되는 `disk_io.ini`는 기본으로 꺼져(`enabled=0`) 있으며, 설정 → 플러그인 탭에서 체크하면 켜집니다.
+[`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp)는 Windows PDH 카운터(`\PhysicalDisk(*)\Disk Read Bytes/sec`, `Disk Write Bytes/sec`)로 물리 디스크들의 읽기·쓰기 속도를 읽습니다. 기본으로 모든 물리 디스크(최대 8개)를 항목으로 출력하며, 설정 → 플러그인 → `항목 선택`에서 표시할 디스크만 체크해 켤 수 있습니다. 함께 배포되는 `disk_io.ini`는 기본으로 꺼져(`enabled=0`) 있으며, 설정 → 플러그인 탭에서 체크하면 켜집니다.
 
 ```ini
 [plugin]
@@ -207,30 +207,30 @@ name=Disk I/O
 devices=Disk read/write speed
 enabled=0
 command=TaskbarSysMonPluginDiskIO.exe
-args=-disk C:
+args=
 anchor=right
 x=0
 order=110
 stack=1
 ```
 
-- `args=-disk C:` — 드라이브 문자로 디스크 선택 (기본값: Windows 시스템 드라이브)
-- `args=-disk 0` — 물리 디스크 번호로 선택 (예: `0`, `1`)
+- 기본(`args=`)은 모든 물리 디스크를 출력합니다. 설정 → 플러그인 → `편집할 플러그인`에서 `Disk I/O`를 고르고 `항목 선택`을 눌러 원하는 디스크만 체크하세요.
+- `args=-disk C:` / `args=-disk 0` — 특정 디스크만 출력하도록 미리 좁힐 수도 있습니다.
 - `stack=1`이면 2줄 표시: **위 = 쓰기(W)**, **아래 = 읽기(R)**. 설정 → 플러그인 탭의 `2줄 표시`를 끄면 양옆(가로) 배치가 됩니다.
-- 라벨에 `Disk 0 (C:)`처럼 디스크 번호와 드라이브 문자가 표시됩니다.
-- 출력 예:
+- 라벨에 `Disk 4 (C:)`처럼 디스크 번호와 드라이브 문자가 표시됩니다.
+- 출력 예 (모든 디스크를 출력하며, 선택한 디스크의 항목만 작업표시줄에 표시됨):
 
 ```text
 ITEM|disk|good|Disk 4 (C:)|W 19.4 MB/s
 ITEM|disk|good|Disk 4 (C:)|R 111.2 KB/s
+ITEM|disk|good|Disk 3 (F:)|W 0 B/s
+ITEM|disk|good|Disk 3 (F:)|R 0 B/s
 END
 ```
 
-- 다른 디스크를 표시하려면 사용자 플러그인 폴더의 `disk_io.ini`에서 `args=`를 바꾸면 약 2초 내에 자동 재시작됩니다.
-
 #### 예 6: 네트워크 업/다운 속도 플러그인 (`network_io_plugin.cpp`)
 
-[`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp)는 `GetIfTable2`로 활성 LAN/Wi-Fi 어댑터의 바이트 카운터를 읽어 업로드·다운로드 속도를 표시합니다. `network_io.ini`도 기본 꺼짐입니다.
+[`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp)는 `GetIfTable2`로 활성 LAN/Wi-Fi 어댑터들의 바이트 카운터를 읽어 업로드·다운로드 속도를 표시합니다. 기본으로 모든 활성 LAN/Wi-Fi 어댑터(최대 8개)를 항목으로 출력하며, 설정 → 플러그인 → `항목 선택`에서 표시할 어댑터만 체크해 켤 수 있습니다. `network_io.ini`도 기본 꺼짐입니다.
 
 ```ini
 [plugin]
@@ -246,20 +246,22 @@ order=120
 stack=1
 ```
 
-- `args=` — 비워 두면 현재 트래픽이 가장 많은 활성 LAN/Wi-Fi 어댑터를 자동 선택합니다.
-- `args=-adapter "Wi-Fi"` — 어댑터 별칭(예: `Wi-Fi`, `Ethernet`, `이더넷`) 또는 설명의 일부로 선택합니다. (대소문자 구분 없음)
-- `args=-adapter 12` — 인터페이스 인덱스로 선택합니다.
+- 기본(`args=`)은 모든 활성 LAN/Wi-Fi 어댑터를 출력합니다. 설정 → 플러그인 → `편집할 플러그인`에서 `Network I/O`를 고르고 `항목 선택`을 눌러 원하는 어댑터(예: `WiFi (Wi-Fi)`, `LAN (이더넷)`)만 체크하세요.
+- `args=-adapter "Wi-Fi"` — 어댑터 별칭(예: `Wi-Fi`, `Ethernet`, `이더넷`) 또는 설명의 일부로 미리 좁힙니다. (대소문자 구분 없음)
+- `args=-adapter 12` — 인터페이스 인덱스로 미리 좁힙니다.
 - 라벨은 `LAN (...)` 또는 `WiFi (...)`로 연결 종류를 구분합니다.
 - `stack=1`이면 2줄 표시: **위 = 업로드(↑)**, **아래 = 다운로드(↓)**. `2줄 표시`를 끄면 양옆 배치.
-- 출력 예:
+- 출력 예 (모든 어댑터를 출력하며, 선택한 어댑터의 항목만 작업표시줄에 표시됨):
 
 ```text
 ITEM|dot|good|LAN (Ethernet)|↑ 0.3 MB/s
 ITEM|dot|good|LAN (Ethernet)|↓ 1.2 MB/s
+ITEM|dot|good|WiFi (Wi-Fi)|↑ 0 B/s
+ITEM|dot|good|WiFi (Wi-Fi)|↓ 0 B/s
 END
 ```
 
-- 선택한 어댑터를 찾지 못하면 아무것도 표시하지 않습니다.
+- 출력할 어댑터가 없으면 아무것도 표시하지 않습니다.
 
 ### 6. 커뮤니티 플러그인 / 제출
 
@@ -281,6 +283,7 @@ END
   - **위치**: `왼쪽 (날씨 옆)`, `오른쪽 (트레이 옆)`, `메인 왼쪽`, `메인 오른쪽`, `직접 지정 (x)` 중에서 선택합니다. (`HKCU\Software\TaskbarSysMon\PluginAnchor`)
   - **X(px)**: 위치가 `직접 지정 (x)`일 때 작업표시줄 왼쪽 끝에서의 오프셋(논리 px)입니다. 다른 위치에서는 비활성화됩니다. (`HKCU\Software\TaskbarSysMon\PluginX`)
   - **작업표시줄 이름**: 플러그인이 내보내는 `ITEM`의 `label`을 대신합니다. 비우면 플러그인이 보낸 원래 이름을 사용합니다. 항목이 여러 개면 쉼표로 구분해 순서대로 지정합니다. (예: `X11, VXE R1`) (`HKCU\Software\TaskbarSysMon\PluginNames`)
+  - **항목 선택**: 플러그인이 현재 출력 중인 항목(디스크, 네트워크 어댑터, 기기 등) 목록을 체크박스로 보여줍니다. 체크한 항목(같은 라벨을 가진 W/R·↑/↓ 쌍 포함)만 작업표시줄에 표시됩니다. 모두 체크하면 제한을 지우고, 일부만 체크하면 그 목록을 `HKCU\Software\TaskbarSysMon\PluginItems`(REG_MULTI_SZ)에 저장합니다. 플러그인을 먼저 켜야 항목 목록이 나타납니다.
 - **플러그인 폴더 열기**: `%LOCALAPPDATA%\TaskbarSysMon\plugins` 폴더를 엽니다. 여기에 `.ini`와 실행 파일을 넣으면 2초 내에 자동으로 감지됩니다.
 - **새로고침**: 목록을 다시 읽습니다.
 - **사용 설명서**: 이 문서를 GitHub에서 엽니다.
@@ -334,8 +337,8 @@ Placement (`anchor`, `x`), the taskbar display name and compact size can also be
 
 ### 2. Placement (`anchor`)
 
-- `left` — left taskbar slot (after weather/widgets); moves right of the main capsule if the main widget also uses the left slot.
-- `right` — right slot (between app icons and the tray); shifted left automatically to avoid overlap.
+- `left` — left taskbar slot (after weather/widgets, before the Start button); moves right of the main capsule if the main widget also uses the left slot. Falls back to the right slot if the left slot has no room.
+- `right` — right slot (between app icons and the tray). If the slot has no room, the plugin falls back to the left slot instead of covering app icons; if neither slot has room it is hidden rather than covering the taskbar.
 - `main-left` / `main-right` — attached directly to the left/right of the main CPU/GPU widget.
 - `custom` — free placement at `x` logical px from the taskbar left edge (e.g. put a device-status plugin on the left and the main widget elsewhere).
 
@@ -372,7 +375,7 @@ END
 - `tone`: `good` (mint), `warn` (amber), `high` (orange), `critical` (red), `neutral` (light gray)
 - `label`: display label (max 63 chars)
 - `value`: display value (max 31 chars, e.g. `40%`, `96%`, `1.2TB`)
-- Max 8 items per plugin, max 8 plugins total.
+- Max 16 items per plugin, max 8 plugins total. (In 2-row mode, items are grouped in pairs and shown as side-by-side 2-row columns.)
 - Do not use `|` inside label/value fields (it is the field separator).
 
 ### 4. Plugin authoring examples
@@ -463,7 +466,7 @@ Use `anchor=custom` and `x=120` (or choose `Custom (x)` in Settings → Plugins)
 
 #### Example 5: Disk read/write speed plugin (`disk_io_plugin.cpp`)
 
-[`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp) reads Windows PDH counters (`\PhysicalDisk(*)\Disk Read Bytes/sec`, `Disk Write Bytes/sec`) and shows read/write speed for the selected physical disk. The bundled `disk_io.ini` is off by default (`enabled=0`); enable it in Settings → Plugins.
+[`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp) reads Windows PDH counters (`\PhysicalDisk(*)\Disk Read Bytes/sec`, `Disk Write Bytes/sec`) for the physical disks. By default it emits every physical disk (up to 8 disks) as items; choose which disk(s) to show via Settings → Plugins → `Items...`. The bundled `disk_io.ini` is off by default (`enabled=0`); enable it in Settings → Plugins.
 
 ```ini
 [plugin]
@@ -472,30 +475,30 @@ name=Disk I/O
 devices=Disk read/write speed
 enabled=0
 command=TaskbarSysMonPluginDiskIO.exe
-args=-disk C:
+args=
 anchor=right
 x=0
 order=110
 stack=1
 ```
 
-- `args=-disk C:` — select by drive letter (default: the Windows system drive)
-- `args=-disk 0` — select by physical disk number (e.g. `0`, `1`)
-- `stack=1` shows 2 rows: **top = write (W)**, **bottom = read (R)**. Turn off `2 rows` in Settings → Plugins for side-by-side layout.
-- The label shows the disk number and drive letters, e.g. `Disk 0 (C:)`.
-- Example output:
+- Default (`args=`) emits all physical disks. In Settings → Plugins, select `Disk I/O` in `Plugin` and click `Items...` to check only the disk(s) you want.
+- `args=-disk C:` / `args=-disk 0` optionally pre-filter to one disk by drive letter or physical disk number.
+- `stack=1` shows 2 rows: **top = write (W)**, **bottom = read (R)**. Turn off `2 rows` in Settings → Plugins for side-by-side layout. Multiple selected disks are shown as side-by-side 2-row columns.
+- The label shows the disk number and drive letters, e.g. `Disk 4 (C:)`.
+- Example output (all disks are emitted; only the selected disks are rendered on the taskbar):
 
 ```text
 ITEM|disk|good|Disk 4 (C:)|W 19.4 MB/s
 ITEM|disk|good|Disk 4 (C:)|R 111.2 KB/s
+ITEM|disk|good|Disk 3 (F:)|W 0 B/s
+ITEM|disk|good|Disk 3 (F:)|R 0 B/s
 END
 ```
 
-- To show another disk, change `args=` in `disk_io.ini` under your user plugins folder; the plugin restarts automatically within about 2 seconds.
-
 #### Example 6: Network upload/download speed plugin (`network_io_plugin.cpp`)
 
-[`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp) uses `GetIfTable2` to read byte counters from an active LAN/Wi-Fi adapter and shows upload/download speed. `network_io.ini` is also off by default.
+[`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp) uses `GetIfTable2` to read byte counters for active LAN/Wi-Fi adapters and shows upload/download speed. By default it emits every active LAN/Wi-Fi adapter (up to 8 adapters) as items; choose which adapter(s) to show via Settings → Plugins → `Items...`. `network_io.ini` is also off by default.
 
 ```ini
 [plugin]
@@ -511,20 +514,22 @@ order=120
 stack=1
 ```
 
-- Empty `args=` — auto-select the active LAN/Wi-Fi adapter with the most current traffic.
-- `args=-adapter "Wi-Fi"` — select by adapter alias (e.g. `Wi-Fi`, `Ethernet`) or description substring (case-insensitive).
-- `args=-adapter 12` — select by interface index.
+- Default (`args=`) emits all active LAN/Wi-Fi adapters. In Settings → Plugins, select `Network I/O` in `Plugin` and click `Items...` to check only the adapter(s) you want (e.g. `WiFi (Wi-Fi)`, `LAN (Ethernet)`).
+- `args=-adapter "Wi-Fi"` — optionally pre-filter by adapter alias (e.g. `Wi-Fi`, `Ethernet`) or description substring (case-insensitive).
+- `args=-adapter 12` — optionally pre-filter by interface index.
 - The label starts with `LAN (...)` or `WiFi (...)` so the connection type is clear.
-- `stack=1` shows 2 rows: **top = upload (↑)**, **bottom = download (↓)**. Turn off `2 rows` for side-by-side layout.
-- Example output:
+- `stack=1` shows 2 rows: **top = upload (↑)**, **bottom = download (↓)**. Turn off `2 rows` for side-by-side layout. Multiple selected adapters are shown as side-by-side 2-row columns.
+- Example output (all adapters are emitted; only the selected adapters are rendered on the taskbar):
 
 ```text
 ITEM|dot|good|LAN (Ethernet)|↑ 0.3 MB/s
 ITEM|dot|good|LAN (Ethernet)|↓ 1.2 MB/s
+ITEM|dot|good|WiFi (Wi-Fi)|↑ 0 B/s
+ITEM|dot|good|WiFi (Wi-Fi)|↓ 0 B/s
 END
 ```
 
-- If the selected adapter is not found, nothing is shown.
+- If no adapter is available, nothing is shown.
 
 ### 6. Community plugins / submissions
 
@@ -546,6 +551,7 @@ You can share plugins you made on GitHub.
   - **Position**: choose `Left (weather side)`, `Right (tray side)`, `Main left`, `Main right`, or `Custom (x)`. (`HKCU\Software\TaskbarSysMon\PluginAnchor`)
   - **X(px)**: offset from the taskbar left edge in logical px when Position is `Custom (x)`; disabled for the other positions. (`HKCU\Software\TaskbarSysMon\PluginX`)
   - **Taskbar name**: replaces the `label` of items emitted by the plugin. Leave empty to use the plugin's own labels. For multiple items, separate names with commas in item order, e.g. `X11, VXE R1`. (`HKCU\Software\TaskbarSysMon\PluginNames`)
+  - **Items...**: shows a checkbox list of items currently emitted by the plugin (disks, network adapters, devices, ...). Only checked items (including both rows of a W/R or ↑/↓ pair sharing the same label) are shown on the taskbar. Checking all clears the filter; checking a subset stores it under `HKCU\Software\TaskbarSysMon\PluginItems` (REG_MULTI_SZ). Enable the plugin first so its items appear in the list.
 - **Open plugins folder**: opens `%LOCALAPPDATA%\TaskbarSysMon\plugins`. New `.ini` files are detected within ~2 seconds.
 - **Refresh**: reloads the list.
 - **Plugin guide**: opens this document on GitHub.

@@ -2681,24 +2681,43 @@ private:
                 const int rows = 2;
                 const float rowH = (m.h - m.rowGap * static_cast<float>(rows - 1)) / static_cast<float>(rows);
                 float maxX = m.padL;
-                for (int i = 0; i < rows; ++i) {
-                    const auto& it = d.items[static_cast<size_t>(i)];
-                    ItemLayout il;
-                    float cx = m.padL;
-                    il.x = cx;
-                    if (!it.icon.empty() && it.icon != L"none") {
-                        il.hasIcon = true;
-                        cx += m.icon * static_cast<float>(s) + m.iconGap * static_cast<float>(s);
+                float colX = m.padL;
+                const int countItems = static_cast<int>(d.items.size());
+                for (int base = 0; base < countItems; base += 2) {
+                    ItemLayout col[2];
+                    float colW = 0.0f;
+                    for (int r = 0; r < rows; ++r) {
+                        int idx = base + r;
+                        if (idx >= countItems) break;
+                        const auto& it = d.items[static_cast<size_t>(idx)];
+                        ItemLayout il;
+                        float cx = 0.0f;
+                        il.x = cx;
+                        if (!it.icon.empty() && it.icon != L"none") {
+                            il.hasIcon = true;
+                            cx += m.icon * static_cast<float>(s) + m.iconGap * static_cast<float>(s);
+                        }
+                        il.labelX = cx;
+                        if (!it.label.empty()) {
+                            cx += MeasureW(g, it.label, fLabel) + m.textGap * static_cast<float>(s);
+                        }
+                        il.valueX = cx;
+                        if (!it.value.empty()) cx += MeasureW(g, it.value, fValue);
+                        il.centerY = (static_cast<float>(r) * (rowH + m.rowGap) + rowH * 0.5f) * static_cast<float>(s);
+                        col[r] = il;
+                        colW = std::max(colW, cx);
                     }
-                    il.labelX = cx;
-                    if (!it.label.empty()) {
-                        cx += MeasureW(g, it.label, fLabel) + m.textGap * static_cast<float>(s);
+                    for (int r = 0; r < rows; ++r) {
+                        int idx = base + r;
+                        if (idx >= countItems) break;
+                        ItemLayout il = col[r];
+                        il.x += colX;
+                        il.labelX += colX;
+                        il.valueX += colX;
+                        lo.items.push_back(il);
                     }
-                    il.valueX = cx;
-                    if (!it.value.empty()) cx += MeasureW(g, it.value, fValue);
-                    maxX = std::max(maxX, cx);
-                    il.centerY = (static_cast<float>(i) * (rowH + m.rowGap) + rowH * 0.5f) * static_cast<float>(s);
-                    lo.items.push_back(il);
+                    maxX = std::max(maxX, colX + colW);
+                    colX += colW + m.itemGap * static_cast<float>(s);
                 }
                 x = maxX + m.padR;
             } else {
@@ -2913,12 +2932,18 @@ void TickPlugins(const TaskbarAnchor& anchor, int mainX, int mainY, int mainW, i
         int rb = static_cast<int>(anchor.rightBound) - gap;
         if (rb < rightR) rightR = rb;
     }
+    if (anchor.hasWidgets) {
+        int wl = static_cast<int>(anchor.widgets.left);
+        if (wl >= rightL && wl < rightR) rightR = wl - gap;
+    }
+    const int minX = static_cast<int>(anchor.taskbar.left) + edge;
+    const int maxX = static_cast<int>(anchor.taskbar.right) - edge;
 
     std::vector<PluginRect> occupied;
     if (mainVisible && mainW > 0 && mainH > 0) {
         occupied.push_back({mainX, mainY, mainX + mainW, mainY + mainH});
     }
-    int leftCursor = hasLeft ? leftL : anchor.taskbar.left + edge;
+    int leftCursor = hasLeft ? leftL : minX;
     int rightCursor = rightR;
 
     for (const auto& d : list) {
@@ -2942,32 +2967,100 @@ void TickPlugins(const TaskbarAnchor& anchor, int mainX, int mainY, int mainW, i
             for (const auto& o : occupied) if (RectOverlap(r, o)) return true;
             return false;
         };
-        int x = 0;
+        // Find a position inside a safe taskbar slot. Starting at the cursor,
+        // scan in small steps so we can also fit around the main capsule without
+        // ever crossing into app icons, search/Start, the widgets button or tray.
+        auto placeInSlot = [&](int slotL, int slotR, bool fromRight, int cursor) -> int {
+            if (slotR - slotL < pw) return INT_MIN;
+            if (fromRight) {
+                int start = std::min(cursor, slotR) - pw;
+                for (int px = start; px >= slotL; px -= gap) {
+                    if (!overlapsAny(px)) return px;
+                }
+            } else {
+                int start = std::max(cursor, slotL);
+                for (int px = start; px + pw <= slotR; px += gap) {
+                    if (!overlapsAny(px)) return px;
+                }
+            }
+            return INT_MIN;
+        };
+
+        int x = INT_MIN;
+        bool placedInLeft = false;
+        bool handled = false;
         if (d.anchor == L"custom") {
-            x = anchor.taskbar.left + static_cast<int>(std::lround(d.x * dpiScale));
+            int cx = anchor.taskbar.left + static_cast<int>(std::lround(d.x * dpiScale));
+            if (cx < minX) cx = minX;
+            if (cx + pw > maxX) cx = maxX - pw;
+            for (int guard = 0; guard < 24 && cx + pw <= maxX; ++guard, cx += gap) {
+                if (!overlapsAny(cx)) { x = cx; handled = true; break; }
+            }
         } else if (d.anchor == L"main-left") {
-            x = mainVisible ? mainX - gap - pw : leftCursor;
+            if (mainVisible) {
+                int start = mainX - gap - pw;
+                for (int px = start; px >= minX; px -= gap) {
+                    if (!overlapsAny(px)) { x = px; handled = true; break; }
+                }
+            } else {
+                if (hasLeft) {
+                    x = placeInSlot(leftL, leftR, false, leftCursor);
+                    if (x != INT_MIN) { handled = true; placedInLeft = true; }
+                }
+                if (!handled) {
+                    x = placeInSlot(rightL, rightR, true, rightCursor);
+                    if (x != INT_MIN) handled = true;
+                }
+            }
         } else if (d.anchor == L"main-right") {
-            x = mainVisible ? mainX + mainW + gap : rightCursor - pw;
+            if (mainVisible) {
+                int start = mainX + mainW + gap;
+                for (int px = start; px + pw <= maxX; px += gap) {
+                    if (!overlapsAny(px)) { x = px; handled = true; break; }
+                }
+            } else {
+                x = placeInSlot(rightL, rightR, true, rightCursor);
+                if (x != INT_MIN) handled = true;
+                if (!handled && hasLeft) {
+                    x = placeInSlot(leftL, leftR, false, leftCursor);
+                    if (x != INT_MIN) { handled = true; placedInLeft = true; }
+                }
+            }
         } else if (d.anchor == L"left") {
-            x = leftCursor;
+            if (hasLeft) {
+                x = placeInSlot(leftL, leftR, false, leftCursor);
+                if (x != INT_MIN) { handled = true; placedInLeft = true; }
+            }
+            if (!handled) {
+                x = placeInSlot(rightL, rightR, true, rightCursor);
+                if (x != INT_MIN) handled = true;
+            }
+            if (!handled && !hasLeft) {
+                // Fallback for taskbars where the Start button rect is unknown.
+                int px = leftCursor;
+                if (px >= minX && px + pw <= maxX && !overlapsAny(px)) { x = px; handled = true; placedInLeft = true; }
+            }
         } else { // right
-            x = rightCursor - pw;
+            x = placeInSlot(rightL, rightR, true, rightCursor);
+            if (x != INT_MIN) {
+                handled = true;
+            } else if (hasLeft) {
+                // No room between app icons and tray: use the left slot instead
+                // of covering app icons.
+                x = placeInSlot(leftL, leftR, false, leftCursor);
+                if (x != INT_MIN) { handled = true; placedInLeft = true; }
+            }
         }
-        bool leftward = (d.anchor == L"right" || d.anchor == L"main-left");
-        int guard = 0;
-        while (overlapsAny(x) && guard++ < 12) {
-            if (leftward) x -= (pw + gap);
-            else x += (pw + gap);
+
+        if (!handled) {
+            if (st.hwnd && IsWindow(st.hwnd) && IsWindowVisible(st.hwnd)) ShowWindow(st.hwnd, SW_HIDE);
+            continue;
         }
-        int minX = static_cast<int>(anchor.taskbar.left) + edge;
-        int maxX = static_cast<int>(anchor.taskbar.right) - edge - pw;
-        if (x < minX) x = minX;
-        if (maxX >= minX && x > maxX) x = maxX;
         occupied.push_back(makeRect(x));
-        if (d.anchor == L"left") leftCursor = std::max(leftCursor, x + pw + gap);
-        if (d.anchor == L"right" || d.anchor == L"main-left") rightCursor = std::min(rightCursor, x - gap);
-        else rightCursor = std::max(rightCursor, x + pw + gap);
+        if (d.anchor == L"left" || d.anchor == L"right") {
+            if (placedInLeft) leftCursor = std::max(leftCursor, x + pw + gap);
+            else rightCursor = std::min(rightCursor, x - gap);
+        }
 
         bool ok = st.renderer->Present(st.hwnd, d, dpiScale, x, y);
         if (ok) {
