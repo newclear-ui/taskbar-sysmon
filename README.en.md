@@ -104,7 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ## Usage
 
-- **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
+- **Right-click tray icon**: `Settings...`, `Check for updates...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,

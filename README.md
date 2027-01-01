@@ -106,7 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ### 사용
 
-- **트레이 아이콘 우클릭**: `설정...`, `소개...`, `위젯 다시 시작`, `종료`
+- **트레이 아이콘 우클릭**: `설정...`, `업데이트 확인...`, `소개...`, `위젯 다시 시작`, `종료`
 - **트레이 아이콘 왼쪽 더블클릭**: 설정 창
 - **설정 탭**: `표시`(배치, 줄 수, 표시 항목, 우선순위, GPU, 표시 옵션), `플러그인`(감지 목록, 폴더 열기, 새로고침, 사용 설명서), `업데이트`(현재 버전, 자동 업데이트, 지금 확인)
 - **설정 항목**: 배치, 줄 수, 표시 항목(메모리 포함), 우선순위, 최소 고정 열, 회전 간격, GPU 표시 on/off, GPU 선택(시스템 GPU 이름),
@@ -255,7 +255,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ### Usage
 
-- **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
+- **Right-click tray icon**: `Settings...`, `Check for updates...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,

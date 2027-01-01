@@ -62,6 +62,7 @@ const UINT IDM_SETTINGS = 41001;
 const UINT IDM_ABOUT = 41002;
 const UINT IDM_RESTART = 41003;
 const UINT IDM_EXIT = 41004;
+const UINT IDM_CHECKUPDATE = 41005;
 
 const int IDC_SET_PLACEMENT = 2001;
 const int IDC_SET_LINES = 2002;
@@ -1167,22 +1168,30 @@ bool IsInstalledBuild() {
     return GetFileAttributesW((ExeDir() + L"\\unins000.exe").c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-void RunUpdateCheck(bool manual) {
+void RunUpdateCheck(bool manual, bool notifyTray = false) {
     if (g_updateBusy.exchange(true)) return;
     auto finish = [&]() { g_updateBusy.store(false); };
+    auto report = [&](const std::wstring& ko, const std::wstring& en, bool notify) {
+        SetUpdateStatus(ko, en);
+        if (notifyTray && notify) {
+            std::wstring text = g_english ? en : ko;
+            MessageBoxW(nullptr, text.c_str(), L"Taskbar SysMon",
+                        MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+        }
+    };
     SetUpdateStatus(L"업데이트 확인 중...", L"Checking for updates...");
     std::vector<unsigned char> raw;
     std::wstring err;
     if (!HttpGetBytes(L"https://api.github.com/repos/newclear-ui/taskbar-sysmon/releases/latest", raw, err)) {
         Log(L"update: check failed (%ls)", err.c_str());
-        SetUpdateStatus(L"업데이트 확인 실패", L"Update check failed");
+        report(L"업데이트 확인 실패", L"Update check failed", true);
         finish();
         return;
     }
     std::wstring json = Utf8ToWide(std::string(raw.begin(), raw.end()));
     std::wstring tag;
     if (!JsonStringValue(json, 0, L"tag_name", tag)) {
-        SetUpdateStatus(L"업데이트 정보 해석 실패", L"Failed to parse update info");
+        report(L"업데이트 정보 해석 실패", L"Failed to parse update info", true);
         finish();
         return;
     }
@@ -1190,8 +1199,8 @@ void RunUpdateCheck(bool manual) {
     if (!latest.empty() && (latest[0] == L'v' || latest[0] == L'V')) latest.erase(0, 1);
     Log(L"update: latest=%ls current=%ls", latest.c_str(), kAppVersion);
     if (CompareVersion(latest, kAppVersion) <= 0) {
-        SetUpdateStatus(L"최신 버전입니다 (v" + std::wstring(kAppVersion) + L")",
-                        L"Up to date (v" + std::wstring(kAppVersion) + L")");
+        report(L"최신 버전입니다 (v" + std::wstring(kAppVersion) + L")",
+               L"Up to date (v" + std::wstring(kAppVersion) + L")", true);
         finish();
         return;
     }
@@ -1210,8 +1219,8 @@ void RunUpdateCheck(bool manual) {
         break;
     }
     if (assetUrl.empty() || assetDigest.empty()) {
-        SetUpdateStatus(L"새 버전 v" + latest + L" 발견 (다운로드 정보 없음)",
-                        L"New version v" + latest + L" found (no download info)");
+        report(L"새 버전 v" + latest + L" 발견 (다운로드 정보 없음)",
+               L"New version v" + latest + L" found (no download info)", true);
         finish();
         return;
     }
@@ -1220,7 +1229,7 @@ void RunUpdateCheck(bool manual) {
                    [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
     const std::wstring prefix = L"sha256:";
     if (digestLower.rfind(prefix, 0) != 0) {
-        SetUpdateStatus(L"업데이트 다이제스트 형식 오류", L"Unsupported update digest");
+        report(L"업데이트 다이제스트 형식 오류", L"Unsupported update digest", true);
         finish();
         return;
     }
@@ -1239,22 +1248,22 @@ void RunUpdateCheck(bool manual) {
         std::wstring dlErr;
         if (!HttpDownloadFile(assetUrl, setupPath, dlErr)) {
             Log(L"update: download failed (%ls)", dlErr.c_str());
-            SetUpdateStatus(L"업데이트 다운로드 실패", L"Update download failed");
+            report(L"업데이트 다운로드 실패", L"Update download failed", true);
             finish();
             return;
         }
         if (_wcsicmp(Sha256Hex(setupPath).c_str(), expectedHash.c_str()) != 0) {
             Log(L"update: sha256 mismatch");
             DeleteFileW(setupPath.c_str());
-            SetUpdateStatus(L"업데이트 검증 실패", L"Update verification failed");
+            report(L"업데이트 검증 실패", L"Update verification failed", true);
             finish();
             return;
         }
     }
     if (!IsInstalledBuild()) {
         Log(L"update: downloaded v%ls (portable build, manual install)", latest.c_str());
-        SetUpdateStatus(L"새 버전 v" + latest + L" 있음 (포터블은 수동 설치)",
-                        L"v" + latest + L" available (manual install for portable)");
+        report(L"새 버전 v" + latest + L" 있음 (포터블은 수동 설치)",
+               L"v" + latest + L" available (manual install for portable)", true);
         finish();
         return;
     }
@@ -1267,7 +1276,7 @@ void RunUpdateCheck(bool manual) {
                                 MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) == IDYES;
     }
     if (!doInstall) {
-        SetUpdateStatus(L"새 버전 v" + latest + L" 준비됨", L"v" + latest + L" ready to install");
+        report(L"새 버전 v" + latest + L" 준비됨", L"v" + latest + L" ready to install", false);
         finish();
         return;
     }
@@ -1275,10 +1284,10 @@ void RunUpdateCheck(bool manual) {
                                  nullptr, SW_HIDE);
     if (reinterpret_cast<INT_PTR>(hi) <= 32) {
         Log(L"update: install launch failed (%lld)", static_cast<long long>(reinterpret_cast<INT_PTR>(hi)));
-        SetUpdateStatus(L"업데이트 설치 시작 실패", L"Failed to start update installer");
+        report(L"업데이트 설치 시작 실패", L"Failed to start update installer", true);
     } else {
         Log(L"update: installer launched v%ls", latest.c_str());
-        SetUpdateStatus(L"업데이트 설치를 시작했습니다", L"Update installer started");
+        report(L"업데이트 설치를 시작했습니다", L"Update installer started", false);
         g_updateInstalling.store(true);
         if (g_supStopEvent) SetEvent(g_supStopEvent);
         HWND tray = FindWindowW(kTrayWndClass, nullptr);
@@ -1314,6 +1323,15 @@ void StopUpdateHost() {
 
 void TriggerManualUpdateCheck() {
     std::thread([]() { RunUpdateCheck(true); }).detach();
+}
+
+void TriggerTrayUpdateCheck(HWND hwnd) {
+    if (g_updateBusy.load()) {
+        MessageBoxW(hwnd, T(L"업데이트를 확인하는 중입니다.", L"An update check is already in progress."),
+                    L"Taskbar SysMon", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+        return;
+    }
+    std::thread([]() { RunUpdateCheck(true, true); }).detach();
 }
 
 std::wstring EvName(const wchar_t* base, DWORD pid) {
@@ -2704,6 +2722,7 @@ void ShowTrayMenu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     AppendMenuW(menu, MF_STRING, IDM_SETTINGS, T(L"설정(&S)...", L"Settings(&S)..."));
+    AppendMenuW(menu, MF_STRING, IDM_CHECKUPDATE, T(L"업데이트 확인(&U)", L"Check for updates(&U)"));
     AppendMenuW(menu, MF_STRING, IDM_ABOUT, T(L"소개(&A)...", L"About(&A)..."));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_RESTART, T(L"위젯 다시 시작(&R)", L"Restart widget(&R)"));
@@ -2759,6 +2778,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_COMMAND: {
             switch (LOWORD(wParam)) {
                 case IDM_SETTINGS: OpenSettingsWindow(); break;
+                case IDM_CHECKUPDATE: TriggerTrayUpdateCheck(hwnd); break;
                 case IDM_ABOUT: OpenAboutWindow(); break;
                 case IDM_RESTART: {
                     DWORD pid = FindShellExplorerPid();
