@@ -45,5 +45,17 @@ add_executable(TaskbarSysMonPluginMouseBattery WIN32 plugins/mouse_battery_plugi
 target_compile_definitions(TaskbarSysMonPluginMouseBattery PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonPluginMouseBattery PRIVATE ${COMMON_OPTS})
 target_link_libraries(TaskbarSysMonPluginMouseBattery PRIVATE setupapi hid)
+
+# Example plugin executable: physical disk read/write speed (PDH PhysicalDisk counters).
+add_executable(TaskbarSysMonPluginDiskIO WIN32 plugins/disk_io_plugin.cpp)
+target_compile_definitions(TaskbarSysMonPluginDiskIO PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonPluginDiskIO PRIVATE ${COMMON_OPTS})
+target_link_libraries(TaskbarSysMonPluginDiskIO PRIVATE pdh shell32)
+
+# Example plugin executable: LAN / Wi-Fi upload/download speed (GetIfTable2).
+add_executable(TaskbarSysMonPluginNetworkIO WIN32 plugins/network_io_plugin.cpp)
+target_compile_definitions(TaskbarSysMonPluginNetworkIO PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonPluginNetworkIO PRIVATE ${COMMON_OPTS})
+target_link_libraries(TaskbarSysMonPluginNetworkIO PRIVATE iphlpapi shell32)
 target_link_options(TaskbarSysMonV2Agent PRIVATE
     "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")

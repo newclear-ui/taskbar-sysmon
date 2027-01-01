@@ -64,6 +64,8 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 |---|---|
 | [플러그인 사용·작성 설명서](docs/plugins.md) | 설치, 프로토콜, 아이콘·톤, 설정·배치, 예제 |
 | [마우스 배터리 예제 소스](native/plugins/mouse_battery_plugin.cpp) · [설정](native/plugins/mouse.ini) | Attack Shark X11 / VXE R1 Pro Max 실제 HID 배터리 읽기 예제 |
+| [Disk I/O 예제 소스](native/plugins/disk_io_plugin.cpp) · [설정](native/plugins/disk_io.ini) | 선택한 디스크의 읽기/쓰기 속도 (기본 2줄: 위 쓰기, 아래 읽기) |
+| [Network I/O 예제 소스](native/plugins/network_io_plugin.cpp) · [설정](native/plugins/network_io.ini) | LAN/Wi-Fi 어댑터 선택, 업로드/다운로드 속도 (기본 2줄: 위 업로드, 아래 다운로드) |
 | [Disk 예제 소스](native/plugins/sample_plugin.cpp) · [설정](native/plugins/disk.ini) | 최소 C++ 플러그인 예제 (드라이브 사용률) |
 | [사용자 제작 플러그인 안내](community-plugins/README.md) | 제출 방법, 체크리스트, 폴더 규칙 |
 | [플러그인 제출하기](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) | GitHub Issue로 소스·설정을 첨부해 제출 |
@@ -226,6 +228,8 @@ External plugins can add any status to the taskbar; name, compact size and posit
 |---|---|
 | [Plugin guide & authoring reference](docs/plugins.md) | Install, protocol, icons/tones, settings/placement, examples |
 | [Mouse battery example source](native/plugins/mouse_battery_plugin.cpp) · [config](native/plugins/mouse.ini) | Real HID battery reader for Attack Shark X11 / VXE R1 Pro Max |
+| [Disk I/O example source](native/plugins/disk_io_plugin.cpp) · [config](native/plugins/disk_io.ini) | Selected disk read/write speed (2 rows by default: write top, read bottom) |
+| [Network I/O example source](native/plugins/network_io_plugin.cpp) · [config](native/plugins/network_io.ini) | LAN/Wi-Fi adapter selection, upload/download speed (2 rows by default: upload top, download bottom) |
 | [Disk example source](native/plugins/sample_plugin.cpp) · [config](native/plugins/disk.ini) | Minimal C++ plugin example (drive usage) |
 | [Community plugin guide](community-plugins/README.md) | Submission rules, checklist, folder layout |
 | [Submit a plugin](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) | Attach source + config via GitHub Issue |

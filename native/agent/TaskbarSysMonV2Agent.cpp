@@ -107,6 +107,7 @@ const int IDC_SET_PLUGINCOMPACT = 2042;
 const int IDC_SET_PLUGINANCHOR = 2043;
 const int IDC_SET_PLUGINX = 2044;
 const int IDC_SET_PLUGINCOMMUNITY = 2045;
+const int IDC_SET_PLUGIN_STACK = 2046;
 const int IDC_SET_PLUGINROW0 = 2100;
 const int kMaxPluginRows = 8;
 const int IDC_ABOUT_CLOSE = 2020;
@@ -318,6 +319,7 @@ struct PluginConfig {
     int order = 100;
     bool enabled = true;
     bool compact = false;
+    bool stack = false; // stack first two items vertically (top = item 0, bottom = item 1)
 };
 
 PluginConfig LoadPluginConfig(const std::wstring& path) {
@@ -346,6 +348,7 @@ PluginConfig LoadPluginConfig(const std::wstring& path) {
     c.x = _wtoi(get(L"x", L"0").c_str());
     c.order = _wtoi(get(L"order", L"100").c_str());
     c.enabled = _wtoi(get(L"enabled", L"1").c_str()) != 0;
+    c.stack = _wtoi(get(L"stack", L"0").c_str()) != 0;
     if (c.id.size() > 31) c.id.resize(31);
     if (c.name.size() > 47) c.name.resize(47);
     if (c.devices.size() > 80) c.devices.resize(80);
@@ -473,6 +476,19 @@ bool SetPluginCompactValue(const std::wstring& id, bool compact) {
     return RegistryWriteDword(kPluginCompactKey, id, compact ? 1u : 0u);
 }
 
+const wchar_t* kPluginStackKey = L"Software\\TaskbarSysMon\\PluginStack";
+
+bool PluginStackValue(const std::wstring& id, bool* out) {
+    DWORD value = 0;
+    if (!RegistryReadDword(kPluginStackKey, id, &value)) return false;
+    if (out) *out = value != 0;
+    return true;
+}
+
+bool SetPluginStackValue(const std::wstring& id, bool stack) {
+    return RegistryWriteDword(kPluginStackKey, id, stack ? 1u : 0u);
+}
+
 const wchar_t* kPluginAnchorKey = L"Software\\TaskbarSysMon\\PluginAnchor";
 const wchar_t* kPluginXKey = L"Software\\TaskbarSysMon\\PluginX";
 
@@ -528,6 +544,8 @@ void CollectPluginConfigs(const std::wstring& dir, std::map<std::wstring, Plugin
         if (PluginNameOverride(c.id, &labelOverride)) c.labelOverride = labelOverride;
         bool compact = false;
         if (PluginCompactValue(c.id, &compact)) c.compact = compact;
+        bool stack = false;
+        if (PluginStackValue(c.id, &stack)) c.stack = stack;
         std::wstring anchorOverride;
         if (PluginAnchorOverride(c.id, &anchorOverride)) c.anchor = anchorOverride;
         int xOverride = 0;
@@ -715,6 +733,7 @@ void PublishPlugins(tsmplugin::StateShm* view) {
             p.order = rt->cfg.order;
             p.enabled = rt->cfg.enabled ? 1 : 0;
             p.compact = rt->cfg.compact ? 1 : 0;
+            p.stack = rt->cfg.stack ? 1 : 0;
             const std::vector<std::wstring> aliases = SplitPluginLabels(rt->cfg.labelOverride);
             std::lock_guard<std::mutex> lock2(rt->mtx);
             int n = static_cast<int>(std::min<size_t>(rt->items.size(), tsmplugin::kMaxItems));
@@ -2009,15 +2028,18 @@ void LoadPluginEditControls(HWND hwnd) {
     if (sel >= 0 && sel < g_pluginRowCount) id = g_pluginRowIds[static_cast<size_t>(sel)];
     HWND anchorCombo = GetDlgItem(hwnd, IDC_SET_PLUGINANCHOR);
     HWND xEdit = GetDlgItem(hwnd, IDC_SET_PLUGINX);
+    HWND stackChk = GetDlgItem(hwnd, IDC_SET_PLUGIN_STACK);
     if (id.empty()) {
         SetWindowTextW(edit, L"");
         CheckDlgButton(hwnd, IDC_SET_PLUGINCOMPACT, BST_UNCHECKED);
+        CheckDlgButton(hwnd, IDC_SET_PLUGIN_STACK, BST_UNCHECKED);
         if (anchorCombo) SendMessageW(anchorCombo, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
         if (xEdit) SetWindowTextW(xEdit, L"");
         EnableWindow(edit, FALSE);
         EnableWindow(chk, FALSE);
         if (anchorCombo) EnableWindow(anchorCombo, FALSE);
         if (xEdit) EnableWindow(xEdit, FALSE);
+        if (stackChk) EnableWindow(stackChk, FALSE);
         return;
     }
     std::wstring name;
@@ -2028,9 +2050,17 @@ void LoadPluginEditControls(HWND hwnd) {
     CheckDlgButton(hwnd, IDC_SET_PLUGINCOMPACT, compact ? BST_CHECKED : BST_UNCHECKED);
     std::wstring anchor = L"main-right";
     int x = 0;
+    bool stack = false;
     if (static_cast<size_t>(sel) < g_pluginRowConfigs.size()) {
         anchor = g_pluginRowConfigs[static_cast<size_t>(sel)].anchor;
         x = g_pluginRowConfigs[static_cast<size_t>(sel)].x;
+        stack = g_pluginRowConfigs[static_cast<size_t>(sel)].stack;
+    }
+    bool stackOverride = false;
+    if (PluginStackValue(id, &stackOverride)) stack = stackOverride;
+    if (stackChk) {
+        CheckDlgButton(hwnd, IDC_SET_PLUGIN_STACK, stack ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(stackChk, TRUE);
     }
     int anchorSel = 3;
     if (anchor == L"left") anchorSel = 0;
@@ -2062,6 +2092,7 @@ bool ApplyPluginDisplaySettings(HWND hwnd) {
     std::wstring label = TrimW(buf);
     if (label.size() > 255) label.resize(255);
     bool compact = IsDlgButtonChecked(hwnd, IDC_SET_PLUGINCOMPACT) == BST_CHECKED;
+    bool stack = IsDlgButtonChecked(hwnd, IDC_SET_PLUGIN_STACK) == BST_CHECKED;
     static const wchar_t* kAnchors[] = {L"left", L"right", L"main-left", L"main-right", L"custom"};
     int anchorSel = static_cast<int>(SendDlgItemMessageW(hwnd, IDC_SET_PLUGINANCHOR, CB_GETCURSEL, 0, 0));
     std::wstring anchor = (anchorSel >= 0 && anchorSel < 5) ? kAnchors[anchorSel] : L"main-right";
@@ -2072,10 +2103,11 @@ bool ApplyPluginDisplaySettings(HWND hwnd) {
     if (x > 10000) x = 10000;
     bool ok = SetPluginNameOverride(id, label);
     ok = SetPluginCompactValue(id, compact) && ok;
+    ok = SetPluginStackValue(id, stack) && ok;
     ok = SetPluginAnchorOverride(id, anchor) && ok;
     ok = SetPluginXOverride(id, x) && ok;
-    Log(L"plugin: display id=%ls label=\"%ls\" compact=%d anchor=%ls x=%d", id.c_str(), label.c_str(),
-        compact ? 1 : 0, anchor.c_str(), x);
+    Log(L"plugin: display id=%ls label=\"%ls\" compact=%d stack=%d anchor=%ls x=%d", id.c_str(), label.c_str(),
+        compact ? 1 : 0, stack ? 1 : 0, anchor.c_str(), x);
     return ok;
 }
 
@@ -2328,6 +2360,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"X(px):", L"X(px):"), SS_LEFT, 230, 423, 42, 18, 0, f);
             MakePageCtrl(1, hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 274, 418, 56, 22,
                          IDC_SET_PLUGINX, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"2줄 표시", L"2 rows"),
+                         BS_AUTOCHECKBOX | WS_TABSTOP, 336, 420, 104, 22, IDC_SET_PLUGIN_STACK, f);
             MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"작업표시줄 이름:", L"Taskbar name:"), SS_LEFT, 28, 449, 96, 18, 0,
                          f);
             MakePageCtrl(1, hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 128, 444, 312, 22,

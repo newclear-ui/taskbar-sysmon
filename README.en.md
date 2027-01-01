@@ -62,6 +62,8 @@ External plugins can add any status to the taskbar; name, compact size and posit
 |---|---|
 | [Plugin guide & authoring reference](docs/plugins.md) | Install, protocol, icons/tones, settings/placement, examples |
 | [Mouse battery example source](native/plugins/mouse_battery_plugin.cpp) · [config](native/plugins/mouse.ini) | Real HID battery reader for Attack Shark X11 / VXE R1 Pro Max |
+| [Disk I/O example source](native/plugins/disk_io_plugin.cpp) · [config](native/plugins/disk_io.ini) | Selected disk read/write speed (2 rows by default: write top, read bottom) |
+| [Network I/O example source](native/plugins/network_io_plugin.cpp) · [config](native/plugins/network_io.ini) | LAN/Wi-Fi adapter selection, upload/download speed (2 rows by default: upload top, download bottom) |
 | [Disk example source](native/plugins/sample_plugin.cpp) · [config](native/plugins/disk.ini) | Minimal C++ plugin example (drive usage) |
 | [Community plugin guide](community-plugins/README.md) | Submission rules, checklist, folder layout |
 | [Submit a plugin](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) | Attach source + config via GitHub Issue |

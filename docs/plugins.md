@@ -9,6 +9,8 @@ Taskbar SysMon plugins are persistent external processes that publish small stat
 | Example | Files | Summary |
 |---|---|---|
 | **Mouse battery (real HID example)** | [`native/plugins/mouse_battery_plugin.cpp`](../native/plugins/mouse_battery_plugin.cpp), [`native/plugins/mouse.ini`](../native/plugins/mouse.ini) | Reads real wireless mouse battery over HID: Attack Shark X11 (`X11 Mouse` receiver) and VXE Dragonfly R1 Pro Max / "잠자리 마우스" (ATK HUB receiver). Details: Korean §4-3, English §4-3. |
+| **Disk I/O (read/write speed)** | [`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp), [`native/plugins/disk_io.ini`](../native/plugins/disk_io.ini) | Selected physical disk read/write speed with disk label. 2 rows by default (top write, bottom read); side-by-side via `2 rows` option off. Details: Korean §4-5, English §4-5. |
+| **Network I/O (LAN / Wi-Fi speed)** | [`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp), [`native/plugins/network_io.ini`](../native/plugins/network_io.ini) | Selected LAN/Wi-Fi adapter upload/download speed with type label. 2 rows by default (top upload, bottom download); side-by-side optional. Details: Korean §4-6, English §4-6. |
 | **Disk sample (minimal C++ plugin)** | [`native/plugins/sample_plugin.cpp`](../native/plugins/sample_plugin.cpp), [`native/plugins/disk.ini`](../native/plugins/disk.ini) | Reads system drive usage and emits `disk` items with `good` / `warn` / `critical` tones. Details: Korean §4-2, English §4-2. |
 | **PowerShell clock** | inline snippet | Smallest external plugin: writes one `ITEM` line every 5 seconds. Details: Korean §4-1, English §4-1. |
 
@@ -61,8 +63,9 @@ order=100
 | `anchor` | 배치 위치: `left`, `right`, `main-left`, `main-right`, `custom` (기본 `main-right`) |
 | `x` | `anchor=custom`일 때 작업표시줄 왼쪽 끝에서의 오프셋(논리 px, DPI 배율 적용) |
 | `order` | 같은 위치에서 정렬 순서 (작은 값이 먼저) |
+| `stack` | `1`이면 항목 2개를 위/아래 2줄로 표시(첫 항목 위, 둘째 항목 아래). `0`이면 한 줄 가로 배치 (기본 0) |
 
-배치(`anchor`, `x`)와 작업표시줄 표시 이름·컴팩트 표시는 설정 → **플러그인** 탭에서도 플러그인별로 바꿀 수 있습니다. 설정에서 저장한 값은 레지스트리 오버라이드로 저장되어 `.ini` 값보다 우선합니다.
+배치(`anchor`, `x`)와 작업표시줄 표시 이름·컴팩트·2줄 표시(`stack`)는 설정 → **플러그인** 탭에서도 플러그인별로 바꿀 수 있습니다. 설정에서 저장한 값은 레지스트리 오버라이드로 저장되어 `.ini` 값보다 우선합니다.
 
 ### 2. 배치 위치 (`anchor`)
 
@@ -193,7 +196,72 @@ END
 
 `anchor=custom`, `x=120` 정도로 두거나 설정 → 플러그인 탭에서 위치를 `직접 지정 (x)`로 고르면 메인 CPU/GPU 위젯과 떨어진 곳에 기기 상태를 배치할 수 있습니다. `mouse_battery_plugin.cpp`의 HID 열거·오버랩 입출력 코드를 기기 프로토콜에 맞게 바꿔 쓰면 됩니다.
 
-### 5. 커뮤니티 플러그인 / 제출
+#### 예 5: 디스크 읽기/쓰기 속도 플러그인 (`disk_io_plugin.cpp`)
+
+[`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp)는 Windows PDH 카운터(`\PhysicalDisk(*)\Disk Read Bytes/sec`, `Disk Write Bytes/sec`)로 선택한 물리 디스크의 읽기·쓰기 속도를 표시합니다. 함께 배포되는 `disk_io.ini`는 기본으로 꺼져(`enabled=0`) 있으며, 설정 → 플러그인 탭에서 체크하면 켜집니다.
+
+```ini
+[plugin]
+id=diskio
+name=Disk I/O
+devices=Disk read/write speed
+enabled=0
+command=TaskbarSysMonPluginDiskIO.exe
+args=-disk C:
+anchor=right
+x=0
+order=110
+stack=1
+```
+
+- `args=-disk C:` — 드라이브 문자로 디스크 선택 (기본값: Windows 시스템 드라이브)
+- `args=-disk 0` — 물리 디스크 번호로 선택 (예: `0`, `1`)
+- `stack=1`이면 2줄 표시: **위 = 쓰기(W)**, **아래 = 읽기(R)**. 설정 → 플러그인 탭의 `2줄 표시`를 끄면 양옆(가로) 배치가 됩니다.
+- 라벨에 `Disk 0 (C:)`처럼 디스크 번호와 드라이브 문자가 표시됩니다.
+- 출력 예:
+
+```text
+ITEM|disk|good|Disk 4 (C:)|W 19.4 MB/s
+ITEM|disk|good|Disk 4 (C:)|R 111.2 KB/s
+END
+```
+
+- 다른 디스크를 표시하려면 사용자 플러그인 폴더의 `disk_io.ini`에서 `args=`를 바꾸면 약 2초 내에 자동 재시작됩니다.
+
+#### 예 6: 네트워크 업/다운 속도 플러그인 (`network_io_plugin.cpp`)
+
+[`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp)는 `GetIfTable2`로 활성 LAN/Wi-Fi 어댑터의 바이트 카운터를 읽어 업로드·다운로드 속도를 표시합니다. `network_io.ini`도 기본 꺼짐입니다.
+
+```ini
+[plugin]
+id=networkio
+name=Network I/O
+devices=LAN/WiFi speed
+enabled=0
+command=TaskbarSysMonPluginNetworkIO.exe
+args=
+anchor=right
+x=0
+order=120
+stack=1
+```
+
+- `args=` — 비워 두면 현재 트래픽이 가장 많은 활성 LAN/Wi-Fi 어댑터를 자동 선택합니다.
+- `args=-adapter "Wi-Fi"` — 어댑터 별칭(예: `Wi-Fi`, `Ethernet`, `이더넷`) 또는 설명의 일부로 선택합니다. (대소문자 구분 없음)
+- `args=-adapter 12` — 인터페이스 인덱스로 선택합니다.
+- 라벨은 `LAN (...)` 또는 `WiFi (...)`로 연결 종류를 구분합니다.
+- `stack=1`이면 2줄 표시: **위 = 업로드(↑)**, **아래 = 다운로드(↓)**. `2줄 표시`를 끄면 양옆 배치.
+- 출력 예:
+
+```text
+ITEM|dot|good|LAN (Ethernet)|↑ 0.3 MB/s
+ITEM|dot|good|LAN (Ethernet)|↓ 1.2 MB/s
+END
+```
+
+- 선택한 어댑터를 찾지 못하면 아무것도 표시하지 않습니다.
+
+### 6. 커뮤니티 플러그인 / 제출
 
 사용자가 만든 플러그인을 GitHub에 제출하고 공유할 수 있습니다.
 
@@ -202,13 +270,14 @@ END
 - **Pull Request 제출**: 저장소를 fork한 뒤 `community-plugins/<plugin-id>/`에 `plugin.ini`, 소스, `README.md`를 추가하고 PR을 엽니다.
 - **커뮤니티 목록**: 이 문서 맨 위의 [Community plugins / 사용자 제작 플러그인](#community-plugins--사용자-제작-플러그인) 표와 [`community-plugins/`](../community-plugins) 폴더에서 확인할 수 있습니다.
 
-### 6. 설정 → 플러그인 탭
+### 7. 설정 → 플러그인 탭
 
 - **감지된 플러그인**: 현재 `.ini` 설정을 읽어 이름·ID·배치 위치를 체크박스 목록으로 표시합니다.
   - 체크하면 켜짐, 체크를 끄면 꺼짐이며 약 2초 내에 적용됩니다.
   - 켜기/끄기 설정은 `HKCU\Software\TaskbarSysMon\Plugins`에 플러그인 ID별 값으로 저장되어 `.ini`의 `enabled`보다 우선합니다. (앱 폴더에 설치된 기본 플러그인도 설정에서 끌 수 있습니다.)
 - **작업표시줄 표시 설정**: `편집할 플러그인`에서 플러그인을 고른 뒤 아래 값을 바꾸고 `적용` 또는 `확인`을 누릅니다. 변경은 약 2초 내에 작업표시줄에 반영됩니다.
   - **작게 표시 (컴팩트)**: 플러그인 스트립의 높이·아이콘·글자를 작게 표시합니다. (`HKCU\Software\TaskbarSysMon\PluginCompact`)
+  - **2줄 표시**: 항목이 2개인 플러그인을 위/아래 2줄로 표시합니다. 끄면 한 줄 양옆(가로) 배치입니다. (`HKCU\Software\TaskbarSysMon\PluginStack`)
   - **위치**: `왼쪽 (날씨 옆)`, `오른쪽 (트레이 옆)`, `메인 왼쪽`, `메인 오른쪽`, `직접 지정 (x)` 중에서 선택합니다. (`HKCU\Software\TaskbarSysMon\PluginAnchor`)
   - **X(px)**: 위치가 `직접 지정 (x)`일 때 작업표시줄 왼쪽 끝에서의 오프셋(논리 px)입니다. 다른 위치에서는 비활성화됩니다. (`HKCU\Software\TaskbarSysMon\PluginX`)
   - **작업표시줄 이름**: 플러그인이 내보내는 `ITEM`의 `label`을 대신합니다. 비우면 플러그인이 보낸 원래 이름을 사용합니다. 항목이 여러 개면 쉼표로 구분해 순서대로 지정합니다. (예: `X11, VXE R1`) (`HKCU\Software\TaskbarSysMon\PluginNames`)
@@ -217,7 +286,7 @@ END
 - **사용 설명서**: 이 문서를 GitHub에서 엽니다.
 - **커뮤니티**: [`community-plugins/README.md`](../community-plugins/README.md)를 GitHub에서 엽니다. (플러그인 제출 방법·규칙)
 
-### 7. 주의 사항
+### 8. 주의 사항
 
 - 플러그인은 사용자 권한으로 실행됩니다. 관리자 권한이 필요한 작업은 하지 마세요.
 - 플러그인은 종료될 때까지 계속 실행되므로 루프 안에서 무거운 작업을 반복하지 말고, `Sleep`으로 갱신 간격을 두세요(권장 2~10초).
@@ -392,7 +461,72 @@ END
 
 Use `anchor=custom` and `x=120` (or choose `Custom (x)` in Settings → Plugins) to place it in a separate taskbar area away from the main CPU/GPU widget. The HID enumeration and overlapped I/O helpers in `mouse_battery_plugin.cpp` can be reused for other device protocols.
 
-### 5. Community plugins / submissions
+#### Example 5: Disk read/write speed plugin (`disk_io_plugin.cpp`)
+
+[`native/plugins/disk_io_plugin.cpp`](../native/plugins/disk_io_plugin.cpp) reads Windows PDH counters (`\PhysicalDisk(*)\Disk Read Bytes/sec`, `Disk Write Bytes/sec`) and shows read/write speed for the selected physical disk. The bundled `disk_io.ini` is off by default (`enabled=0`); enable it in Settings → Plugins.
+
+```ini
+[plugin]
+id=diskio
+name=Disk I/O
+devices=Disk read/write speed
+enabled=0
+command=TaskbarSysMonPluginDiskIO.exe
+args=-disk C:
+anchor=right
+x=0
+order=110
+stack=1
+```
+
+- `args=-disk C:` — select by drive letter (default: the Windows system drive)
+- `args=-disk 0` — select by physical disk number (e.g. `0`, `1`)
+- `stack=1` shows 2 rows: **top = write (W)**, **bottom = read (R)**. Turn off `2 rows` in Settings → Plugins for side-by-side layout.
+- The label shows the disk number and drive letters, e.g. `Disk 0 (C:)`.
+- Example output:
+
+```text
+ITEM|disk|good|Disk 4 (C:)|W 19.4 MB/s
+ITEM|disk|good|Disk 4 (C:)|R 111.2 KB/s
+END
+```
+
+- To show another disk, change `args=` in `disk_io.ini` under your user plugins folder; the plugin restarts automatically within about 2 seconds.
+
+#### Example 6: Network upload/download speed plugin (`network_io_plugin.cpp`)
+
+[`native/plugins/network_io_plugin.cpp`](../native/plugins/network_io_plugin.cpp) uses `GetIfTable2` to read byte counters from an active LAN/Wi-Fi adapter and shows upload/download speed. `network_io.ini` is also off by default.
+
+```ini
+[plugin]
+id=networkio
+name=Network I/O
+devices=LAN/WiFi speed
+enabled=0
+command=TaskbarSysMonPluginNetworkIO.exe
+args=
+anchor=right
+x=0
+order=120
+stack=1
+```
+
+- Empty `args=` — auto-select the active LAN/Wi-Fi adapter with the most current traffic.
+- `args=-adapter "Wi-Fi"` — select by adapter alias (e.g. `Wi-Fi`, `Ethernet`) or description substring (case-insensitive).
+- `args=-adapter 12` — select by interface index.
+- The label starts with `LAN (...)` or `WiFi (...)` so the connection type is clear.
+- `stack=1` shows 2 rows: **top = upload (↑)**, **bottom = download (↓)**. Turn off `2 rows` for side-by-side layout.
+- Example output:
+
+```text
+ITEM|dot|good|LAN (Ethernet)|↑ 0.3 MB/s
+ITEM|dot|good|LAN (Ethernet)|↓ 1.2 MB/s
+END
+```
+
+- If the selected adapter is not found, nothing is shown.
+
+### 6. Community plugins / submissions
 
 You can share plugins you made on GitHub.
 
@@ -401,13 +535,14 @@ You can share plugins you made on GitHub.
 - **Pull request**: fork the repo, add `plugin.ini`, source and `README.md` under `community-plugins/<plugin-id>/`, then open a PR.
 - **Community list**: see the [Community plugins table](#community-plugins--사용자-제작-플러그인) at the top of this document and the [`community-plugins/`](../community-plugins) folder.
 
-### 6. Settings → Plugins tab
+### 7. Settings → Plugins tab
 
 - **Detected plugins**: checkable list of discovered `.ini` configs with name/ID/placement.
   - Checked = on, unchecked = off; changes apply within ~2 seconds.
   - The on/off choice is stored per plugin ID under `HKCU\Software\TaskbarSysMon\Plugins` and overrides `enabled` in the `.ini` (so bundled plugins in the app folder can be disabled too).
 - **Taskbar display**: choose a plugin in `Plugin`, edit the values below, then click `Apply` or `OK`. Changes appear on the taskbar within ~2 seconds.
   - **Compact size**: draws the plugin strip with a smaller height, icon and text. (`HKCU\Software\TaskbarSysMon\PluginCompact`)
+  - **2 rows**: stacks the first two items of a plugin vertically (first item top, second item bottom). Turn off for single-row side-by-side layout. (`HKCU\Software\TaskbarSysMon\PluginStack`)
   - **Position**: choose `Left (weather side)`, `Right (tray side)`, `Main left`, `Main right`, or `Custom (x)`. (`HKCU\Software\TaskbarSysMon\PluginAnchor`)
   - **X(px)**: offset from the taskbar left edge in logical px when Position is `Custom (x)`; disabled for the other positions. (`HKCU\Software\TaskbarSysMon\PluginX`)
   - **Taskbar name**: replaces the `label` of items emitted by the plugin. Leave empty to use the plugin's own labels. For multiple items, separate names with commas in item order, e.g. `X11, VXE R1`. (`HKCU\Software\TaskbarSysMon\PluginNames`)
@@ -416,7 +551,7 @@ You can share plugins you made on GitHub.
 - **Plugin guide**: opens this document on GitHub.
 - **Community**: opens [`community-plugins/README.md`](../community-plugins/README.md) on GitHub (plugin submission rules and checklist).
 
-### 7. Notes
+### 8. Notes
 
 - Plugins run with normal user privileges. Do not perform admin-only actions.
 - Plugins stay alive; keep loops light and sleep 2–10 seconds between updates.

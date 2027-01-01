@@ -2477,6 +2477,7 @@ struct PluginDisplay {
     int x = 0;
     int order = 100;
     bool compact = false;
+    bool stack = false;
     std::vector<PluginDisplayItem> items;
 };
 
@@ -2601,6 +2602,7 @@ private:
         float x = 0.0f;
         float labelX = 0.0f;
         float valueX = 0.0f;
+        float centerY = 0.0f;
         bool hasIcon = false;
     };
     struct Layout {
@@ -2610,14 +2612,19 @@ private:
         std::vector<ItemLayout> items;
     };
     struct Metrics {
-        float h, padL, padR, icon, iconGap, textGap, itemGap, labelSize, valueSize, baselineShift;
+        float h, padL, padR, icon, iconGap, textGap, itemGap, labelSize, valueSize, baselineShift, rowGap;
     };
-    static Metrics MetricsFor(bool compact) {
-        if (compact) return {24.0f, 4.0f, 4.0f, 11.0f, 3.0f, 3.0f, 9.0f, 9.8f, 10.8f, 3.4f};
-        return {30.0f, 5.0f, 5.0f, 13.5f, 4.0f, 4.0f, 14.0f, 11.5f, 12.5f, 4.2f};
+    static Metrics MetricsFor(bool compact, bool stack) {
+        if (stack) {
+            if (compact) return {30.0f, 4.0f, 4.0f, 10.5f, 3.0f, 3.0f, 9.0f, 9.4f, 10.4f, 3.0f, 1.0f};
+            return {38.0f, 5.0f, 5.0f, 12.5f, 3.5f, 4.0f, 12.0f, 10.8f, 11.8f, 3.5f, 1.0f};
+        }
+        if (compact) return {24.0f, 4.0f, 4.0f, 11.0f, 3.0f, 3.0f, 9.0f, 9.8f, 10.8f, 3.4f, 0.0f};
+        return {30.0f, 5.0f, 5.0f, 13.5f, 4.0f, 4.0f, 14.0f, 11.5f, 12.5f, 4.2f, 0.0f};
     }
 
     bool compact_ = false;
+    bool stack_ = false;
     HDC memDC_ = nullptr;
     HBITMAP hDib_ = nullptr;
     HGDIOBJ hOld_ = nullptr;
@@ -2658,7 +2665,8 @@ private:
     void Prepare(const PluginDisplay& d, double scale) {
         double s = scale > 0.25 ? scale : 1.0;
         compact_ = d.compact;
-        const Metrics m = MetricsFor(compact_);
+        stack_ = d.stack && d.items.size() >= 2;
+        const Metrics m = MetricsFor(compact_, stack_);
         Layout lo;
         int count = static_cast<int>(d.items.size());
         float x = m.padL;
@@ -2669,27 +2677,57 @@ private:
             FontFamily fam(L"Segoe UI");
             Font fLabel(&fam, m.labelSize * static_cast<float>(s), FontStyleBold, UnitPixel);
             Font fValue(&fam, m.valueSize * static_cast<float>(s), FontStyleBold, UnitPixel);
-            for (int i = 0; i < count; ++i) {
-                const auto& it = d.items[static_cast<size_t>(i)];
-                ItemLayout il;
-                il.x = x;
-                if (!it.icon.empty() && it.icon != L"none") {
-                    il.hasIcon = true;
-                    x += m.icon * static_cast<float>(s) + m.iconGap * static_cast<float>(s);
+            if (stack_) {
+                const int rows = 2;
+                const float rowH = (m.h - m.rowGap * static_cast<float>(rows - 1)) / static_cast<float>(rows);
+                float maxX = m.padL;
+                for (int i = 0; i < rows; ++i) {
+                    const auto& it = d.items[static_cast<size_t>(i)];
+                    ItemLayout il;
+                    float cx = m.padL;
+                    il.x = cx;
+                    if (!it.icon.empty() && it.icon != L"none") {
+                        il.hasIcon = true;
+                        cx += m.icon * static_cast<float>(s) + m.iconGap * static_cast<float>(s);
+                    }
+                    il.labelX = cx;
+                    if (!it.label.empty()) {
+                        cx += MeasureW(g, it.label, fLabel) + m.textGap * static_cast<float>(s);
+                    }
+                    il.valueX = cx;
+                    if (!it.value.empty()) cx += MeasureW(g, it.value, fValue);
+                    maxX = std::max(maxX, cx);
+                    il.centerY = (static_cast<float>(i) * (rowH + m.rowGap) + rowH * 0.5f) * static_cast<float>(s);
+                    lo.items.push_back(il);
                 }
-                il.labelX = x;
-                if (!it.label.empty()) {
-                    x += MeasureW(g, it.label, fLabel) + m.textGap * static_cast<float>(s);
+                x = maxX + m.padR;
+            } else {
+                for (int i = 0; i < count; ++i) {
+                    const auto& it = d.items[static_cast<size_t>(i)];
+                    ItemLayout il;
+                    il.x = x;
+                    if (!it.icon.empty() && it.icon != L"none") {
+                        il.hasIcon = true;
+                        x += m.icon * static_cast<float>(s) + m.iconGap * static_cast<float>(s);
+                    }
+                    il.labelX = x;
+                    if (!it.label.empty()) {
+                        x += MeasureW(g, it.label, fLabel) + m.textGap * static_cast<float>(s);
+                    }
+                    il.valueX = x;
+                    if (!it.value.empty()) x += MeasureW(g, it.value, fValue);
+                    il.centerY = m.h * 0.5f * static_cast<float>(s);
+                    lo.items.push_back(il);
+                    if (i + 1 < count) x += m.itemGap * static_cast<float>(s);
                 }
-                il.valueX = x;
-                if (!it.value.empty()) x += MeasureW(g, it.value, fValue);
-                lo.items.push_back(il);
-                if (i + 1 < count) x += m.itemGap * static_cast<float>(s);
+                x += m.padR;
             }
+        } else {
+            x += m.padR;
         }
-        x += m.padR;
         lo.logicalW = static_cast<int>(std::lround(x / s));
         lo.pw = static_cast<int>(std::ceil(x));
+        lo.logicalH = static_cast<int>(std::lround(m.h));
         lo.ph = static_cast<int>(std::lround(m.h * static_cast<float>(s)));
         layout_ = lo;
 
@@ -2697,6 +2735,7 @@ private:
         sg += L"#";
         sg += d.anchor;
         sg += compact_ ? L"#compact" : L"#normal";
+        sg += stack_ ? L"#stack" : L"#row";
         sg += L"@";
         sg += std::to_wstring(static_cast<int>(std::lround(s * 1000.0)));
         for (const auto& it : d.items) {
@@ -2713,23 +2752,22 @@ private:
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
         g.Clear(Color(0, 0, 0, 0));
-        const Metrics m = MetricsFor(compact_);
+        const Metrics m = MetricsFor(compact_, stack_);
         // Re-derive scale from height for consistent text/icon sizes.
         double s = static_cast<double>(layout_.ph) / static_cast<double>(m.h);
         const Palette& pal = g_pluginLightTheme ? kPaletteLight : kPaletteDark;
         FontFamily fam(L"Segoe UI");
         Font fLabel(&fam, m.labelSize * static_cast<float>(s), FontStyleBold, UnitPixel);
         Font fValue(&fam, m.valueSize * static_cast<float>(s), FontStyleBold, UnitPixel);
-        float centerY = (m.h * 0.5f) * static_cast<float>(s);
-        float baseline = centerY + m.baselineShift * static_cast<float>(s);
         float iconSize = m.icon * static_cast<float>(s);
         for (size_t i = 0; i < d.items.size() && i < layout_.items.size(); ++i) {
             const auto& it = d.items[i];
             const auto& il = layout_.items[i];
             Rgb rgb = PluginToneRgb(it.tone, pal);
             Color toneCol = MakeColor(rgb);
+            float baseline = il.centerY + m.baselineShift * static_cast<float>(s);
             if (il.hasIcon) {
-                DrawPluginIcon(g, it.icon, il.x, centerY - iconSize / 2.0f, iconSize, toneCol);
+                DrawPluginIcon(g, it.icon, il.x, il.centerY - iconSize / 2.0f, iconSize, toneCol);
             }
             DrawTextBaseline(g, it.label, fLabel, MakeColor(pal.label), il.labelX, baseline);
             DrawTextBaseline(g, it.value, fValue, toneCol, il.valueX, baseline);
@@ -2808,6 +2846,7 @@ bool ReadPluginDisplays(std::vector<PluginDisplay>& out) {
         d.x = p.x;
         d.order = p.order;
         d.compact = p.compact != 0;
+        d.stack = p.stack != 0;
         int items = std::min<int>(p.itemCount, tsmplugin::kMaxItems);
         for (int j = 0; j < items; ++j) {
             PluginDisplayItem it;
