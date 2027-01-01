@@ -111,8 +111,10 @@ const int IDC_SET_PLUGINROW0 = 2100;
 const int kMaxPluginRows = 8;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
-const int IDC_FEEDBACK_EMAIL = 2200;
 const int IDC_FEEDBACK_MESSAGE = 2201;
+const int IDC_FEEDBACK_SEND_EMAIL = 2202;
+const int IDC_FEEDBACK_SEND_GITHUB = 2203;
+const wchar_t* kFeedbackEmail = L"newclear@gmail.com";
 
 HINSTANCE g_hInst = nullptr;
 HWND g_hTrayWnd = nullptr;
@@ -2606,23 +2608,6 @@ std::string WideToUtf8String(const std::wstring& s) {
     return out;
 }
 
-bool LooksLikeEmail(const std::wstring& raw) {
-    std::wstring s = TrimW(raw);
-    if (s.empty() || s.size() > 254) return false;
-    size_t at = s.find(L'@');
-    if (at == std::wstring::npos || at == 0 || at + 1 >= s.size()) return false;
-    if (s.find(L'@', at + 1) != std::wstring::npos) return false;
-    for (wchar_t ch : s) {
-        if (iswspace(ch) || ch < 0x20) return false;
-    }
-    std::wstring domain = s.substr(at + 1);
-    if (domain.empty() || domain.front() == L'.' || domain.back() == L'.') return false;
-    if (domain.find(L"..") != std::wstring::npos) return false;
-    size_t dot = domain.rfind(L'.');
-    if (dot == std::wstring::npos || dot == 0 || domain.size() - dot - 1 < 2) return false;
-    return true;
-}
-
 std::wstring UrlEncodeUtf8(const std::wstring& s) {
     static const wchar_t* hex = L"0123456789ABCDEF";
     std::string bytes = WideToUtf8String(s);
@@ -2715,8 +2700,7 @@ std::wstring ReadLogTail(const std::wstring& path, size_t maxBytes) {
     return Utf8ToWide(raw);
 }
 
-bool CreateFeedbackReport(const std::wstring& email, const std::wstring& message, std::wstring* outPath,
-                          std::wstring* outName) {
+bool CreateFeedbackReport(const std::wstring& message, std::wstring* outPath, std::wstring* outName) {
     SYSTEMTIME st{};
     GetLocalTime(&st);
     wchar_t name[96] = {};
@@ -2730,7 +2714,6 @@ bool CreateFeedbackReport(const std::wstring& email, const std::wstring& message
     std::wstring text;
     text += L"Taskbar SysMon feedback report\r\n";
     text += L"================================\r\n";
-    text += L"Email: " + email + L"\r\n";
     text += L"App version: " + std::wstring(kAppVersion) + L"\r\n";
     text += L"Windows: " + GetWindowsSummary() + L"\r\n";
     wchar_t when[64] = {};
@@ -2790,11 +2773,9 @@ bool CopyTextToClipboard(const std::wstring& text) {
     return true;
 }
 
-std::wstring BuildFeedbackBody(const std::wstring& email, const std::wstring& message,
-                               const std::wstring& fileName) {
+std::wstring BuildFeedbackBody(const std::wstring& message, const std::wstring& fileName) {
     std::wstring body;
     if (g_english) {
-        body += L"### Email\r\n" + email + L"\r\n\r\n";
         body += L"### Description\r\n" + (message.empty() ? std::wstring(L"(none)") : message) + L"\r\n\r\n";
         body += L"### Environment\r\n";
         body += L"- Taskbar SysMon v" + std::wstring(kAppVersion) + L"\r\n";
@@ -2802,7 +2783,6 @@ std::wstring BuildFeedbackBody(const std::wstring& email, const std::wstring& me
         body += L"- Log file: " + fileName + L" (please attach it below)\r\n\r\n";
         body += L"<!-- The log file was created locally by Taskbar SysMon and is only uploaded when you attach it. -->";
     } else {
-        body += L"### 이메일\r\n" + email + L"\r\n\r\n";
         body += L"### 설명\r\n" + (message.empty() ? std::wstring(L"(없음)") : message) + L"\r\n\r\n";
         body += L"### 환경\r\n";
         body += L"- Taskbar SysMon v" + std::wstring(kAppVersion) + L"\r\n";
@@ -2813,16 +2793,25 @@ std::wstring BuildFeedbackBody(const std::wstring& email, const std::wstring& me
     return body;
 }
 
-void SendFeedbackFromDialog(HWND hwnd) {
-    wchar_t emailBuf[512] = {};
-    GetDlgItemTextW(hwnd, IDC_FEEDBACK_EMAIL, emailBuf, 512);
-    std::wstring email = TrimW(emailBuf);
-    if (!LooksLikeEmail(email)) {
-        MessageBoxW(hwnd, T(L"올바른 이메일 주소를 입력해 주세요.", L"Please enter a valid email address."),
-                    L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
-        if (HWND edit = GetDlgItem(hwnd, IDC_FEEDBACK_EMAIL)) SetFocus(edit);
-        return;
+std::wstring BuildEmailBody(const std::wstring& message, const std::wstring& fileName) {
+    std::wstring body;
+    if (g_english) {
+        body += L"Description:\r\n" + (message.empty() ? std::wstring(L"(none)") : message) + L"\r\n\r\n";
+        body += L"Taskbar SysMon v" + std::wstring(kAppVersion) + L"\r\n";
+        body += GetWindowsSummary() + L"\r\n\r\n";
+        body += L"Log file: " + fileName +
+                L" (please attach the log file created in %LOCALAPPDATA%\\TaskbarSysMon\\feedback)\r\n";
+    } else {
+        body += L"설명:\r\n" + (message.empty() ? std::wstring(L"(없음)") : message) + L"\r\n\r\n";
+        body += L"Taskbar SysMon v" + std::wstring(kAppVersion) + L"\r\n";
+        body += GetWindowsSummary() + L"\r\n\r\n";
+        body += L"로그 파일: " + fileName +
+                L" (%LOCALAPPDATA%\\TaskbarSysMon\\feedback 폴더의 파일을 첨부해 주세요)\r\n";
     }
+    return body;
+}
+
+std::wstring FeedbackMessageFromDialog(HWND hwnd) {
     std::wstring message;
     if (HWND edit = GetDlgItem(hwnd, IDC_FEEDBACK_MESSAGE)) {
         int len = GetWindowTextLengthW(edit);
@@ -2833,18 +2822,27 @@ void SendFeedbackFromDialog(HWND hwnd) {
         }
     }
     if (message.size() > 500) message.resize(500);
+    return message;
+}
 
-    std::wstring path, fileName;
-    if (!CreateFeedbackReport(email, message, &path, &fileName)) {
+bool PrepareFeedbackReport(HWND hwnd, std::wstring* path, std::wstring* fileName, std::wstring* message) {
+    *message = FeedbackMessageFromDialog(hwnd);
+    if (!CreateFeedbackReport(*message, path, fileName)) {
         MessageBoxW(hwnd, T(L"로그 파일을 만들지 못했습니다.", L"Failed to create the log file."),
                     L"Taskbar SysMon", MB_OK | MB_ICONERROR);
-        return;
+        return false;
     }
-    std::wstring body = BuildFeedbackBody(email, message, fileName);
+    Log(L"feedback: report created %ls", path->c_str());
+    return true;
+}
+
+void SendFeedbackToGitHub(HWND hwnd) {
+    std::wstring path, fileName, message;
+    if (!PrepareFeedbackReport(hwnd, &path, &fileName, &message)) return;
+    std::wstring body = BuildFeedbackBody(message, fileName);
     std::wstring title = L"[Feedback] Taskbar SysMon v" + std::wstring(kAppVersion);
     std::wstring url = L"https://github.com/newclear-ui/taskbar-sysmon/issues/new?title=" + UrlEncodeUtf8(title) +
                        L"&body=" + UrlEncodeUtf8(body);
-    Log(L"feedback: report created %ls", path.c_str());
     DestroyWindow(hwnd);
     HINSTANCE hi = ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(hi) <= 32) {
@@ -2864,37 +2862,64 @@ void SendFeedbackFromDialog(HWND hwnd) {
     }
 }
 
+void SendFeedbackByEmail(HWND hwnd) {
+    std::wstring path, fileName, message;
+    if (!PrepareFeedbackReport(hwnd, &path, &fileName, &message)) return;
+    std::wstring subject = L"[Feedback] Taskbar SysMon v" + std::wstring(kAppVersion);
+    std::wstring body = BuildEmailBody(message, fileName);
+    std::wstring mailto = L"mailto:" + std::wstring(kFeedbackEmail) + L"?subject=" + UrlEncodeUtf8(subject) +
+                          L"&body=" + UrlEncodeUtf8(body);
+    DestroyWindow(hwnd);
+    HINSTANCE hi = ShellExecuteW(nullptr, L"open", mailto.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    CopyTextToClipboard(path);
+    if (reinterpret_cast<INT_PTR>(hi) <= 32) {
+        CopyTextToClipboard(std::wstring(kFeedbackEmail));
+        std::wstring text =
+            T(L"메일 앱을 열지 못했습니다. 받는 주소를 클립보드에 복사했습니다.\n\n",
+              L"Could not open the mail app. The recipient address was copied to the clipboard.\n\n") +
+            std::wstring(kFeedbackEmail) + L"\n\n" + T(L"로그 파일: ", L"Log file: ") + path;
+        MessageBoxW(nullptr, text.c_str(), L"Taskbar SysMon", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+    } else {
+        std::wstring text =
+            T(L"메일 앱을 열었습니다.\n\n받는 사람: ", L"The mail app has opened.\n\nTo: ") + std::wstring(kFeedbackEmail) +
+            T(L"\n로그 파일을 만들었고 경로를 클립보드에 복사했습니다.\n\n",
+              L"\nThe log file has been created and its path copied to the clipboard.\n\n") +
+            path + T(L"\n\n메일에 이 로그 파일을 첨부해 주세요.", L"\n\nPlease attach this log file to the email.");
+        MessageBoxW(nullptr, text.c_str(), L"Taskbar SysMon", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+    }
+}
+
 LRESULT CALLBACK FeedbackWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             HFONT f = g_uiFont ? g_uiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
             MakeCtrl(hwnd, 0, L"STATIC",
-                     T(L"이메일 주소(필수)와 설명을 입력하면 로그 파일을 만들고\nGitHub 이슈 페이지를 엽니다. 페이지에서 로그 파일을 첨부해 주세요.",
-                       L"Enter your email address (required) and an optional description.\nThe app creates a log file and opens the GitHub issue page. Attach the file there."),
+                     T(L"설명을 입력하고 로그 파일을 만든 뒤 이메일 또는 GitHub로 보내 주세요.\n로그 파일은 로컬에만 생성되며 보내기 전에 직접 첨부해야 합니다.",
+                       L"Enter a description, create a log file, then send it by email or GitHub.\nThe log file stays local and must be attached by you."),
                      SS_LEFT, 16, 16, 408, 44, 0, f);
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"이메일 주소 (필수):", L"Email address (required):"), SS_LEFT, 16, 74,
-                     132, 18, 0, f);
-            MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 152, 69, 272, 24,
-                     IDC_FEEDBACK_EMAIL, f);
-            MakeCtrl(hwnd, 0, L"STATIC", T(L"설명 (선택):", L"Description (optional):"), SS_LEFT, 16, 106, 132, 18,
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"설명 (선택):", L"Description (optional):"), SS_LEFT, 16, 68, 408, 18,
                      0, f);
             MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"",
-                     ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP, 152, 101, 272, 110,
+                     ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP, 16, 90, 408, 84,
                      IDC_FEEDBACK_MESSAGE, f);
             MakeCtrl(hwnd, 0, L"STATIC",
-                     T(L"로그 파일은 %LOCALAPPDATA%\\TaskbarSysMon\\feedback 에 저장되며,\nGitHub 페이지에서 직접 첨부해야 합니다.",
-                       L"The log file is saved under %LOCALAPPDATA%\\TaskbarSysMon\\feedback\nand is attached by you on the GitHub page."),
-                     SS_LEFT, 16, 222, 408, 34, 0, f);
+                     T(L"로그 파일: %LOCALAPPDATA%\\TaskbarSysMon\\feedback\n이메일: newclear@gmail.com  ·  GitHub: newclear-ui/taskbar-sysmon",
+                       L"Log file: %LOCALAPPDATA%\\TaskbarSysMon\\feedback\nEmail: newclear@gmail.com  ·  GitHub: newclear-ui/taskbar-sysmon"),
+                     SS_LEFT, 16, 184, 408, 38, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"이메일로 보내기", L"Send via email"),
+                     BS_PUSHBUTTON | WS_TABSTOP, 84, 244, 124, 28, IDC_FEEDBACK_SEND_EMAIL, f);
             MakeCtrl(hwnd, 0, L"BUTTON", T(L"GitHub로 보내기", L"Send via GitHub"),
-                     BS_DEFPUSHBUTTON | WS_TABSTOP, 202, 272, 132, 28, IDOK, f);
-            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 344, 272, 80, 28, IDCANCEL,
+                     BS_DEFPUSHBUTTON | WS_TABSTOP, 214, 244, 124, 28, IDC_FEEDBACK_SEND_GITHUB, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 344, 244, 80, 28, IDCANCEL,
                      f);
             return 0;
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
-            if (id == IDOK) {
-                SendFeedbackFromDialog(hwnd);
+            if (id == IDC_FEEDBACK_SEND_EMAIL) {
+                SendFeedbackByEmail(hwnd);
+            } else if (id == IDC_FEEDBACK_SEND_GITHUB) {
+                SendFeedbackToGitHub(hwnd);
             } else if (id == IDCANCEL) {
                 DestroyWindow(hwnd);
             }
@@ -3015,14 +3040,14 @@ void OpenFeedbackWindow(HWND owner) {
     LoadLanguage();
     EnsureUiClasses();
     HWND h = CreateFixedWindow(kFeedbackWndClass, T(L"Taskbar SysMon - 로그 보내기", L"Taskbar SysMon - Send log"),
-                               440, 320, owner ? owner : g_hTrayWnd);
+                               440, 300, owner ? owner : g_hTrayWnd);
     if (!h) {
         Log(L"feedback window creation failed gle=%lu", GetLastError());
         return;
     }
     g_hFeedbackWnd = h;
     BringToFront(h);
-    if (HWND email = GetDlgItem(h, IDC_FEEDBACK_EMAIL)) SetFocus(email);
+    if (HWND edit = GetDlgItem(h, IDC_FEEDBACK_MESSAGE)) SetFocus(edit);
 }
 
 // ============================================================================

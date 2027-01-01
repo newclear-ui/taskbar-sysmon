@@ -1,21 +1,13 @@
 name: Feedback / Bug report
-description: Send feedback or a bug report for Taskbar SysMon (email required)
+description: Send feedback or a bug report for Taskbar SysMon
 title: "[Feedback] "
 body:
   - type: markdown
     attributes:
       value: |
         Thanks for trying Taskbar SysMon!
-        You can also use **Tray icon → Send log...** in the app: it creates a local log report and opens this page prefilled with your email.
-        Logs are created locally and are only uploaded when you attach them here.
-  - type: input
-    id: email
-    attributes:
-      label: Email address (required)
-      description: Used only to contact you about this feedback.
-      placeholder: name@example.com
-    validations:
-      required: true
+        You can also use **Tray icon → Send log...** in the app: it creates a local log report and opens this page prefilled with your description and environment.
+        Logs are created locally and are only uploaded when you attach them here. Your GitHub account is used for the conversation; no email address is required.
   - type: textarea
     id: description
     attributes:
