@@ -287,6 +287,7 @@ END
 - **플러그인 폴더 열기**: `%LOCALAPPDATA%\TaskbarSysMon\plugins` 폴더를 엽니다. 여기에 `.ini`와 실행 파일을 넣으면 2초 내에 자동으로 감지됩니다.
 - **새로고침**: 목록을 다시 읽습니다.
 - **사용 설명서**: 이 문서를 GitHub에서 엽니다.
+- **갤러리**: 공식·커뮤니티 플러그인을 스크린샷과 함께 모아 둔 [`docs/plugin-gallery.md`](plugin-gallery.md)를 GitHub에서 엽니다.
 - **커뮤니티**: [`community-plugins/README.md`](../community-plugins/README.md)를 GitHub에서 엽니다. (플러그인 제출 방법·규칙)
 
 ### 8. 주의 사항
@@ -554,7 +555,8 @@ You can share plugins you made on GitHub.
   - **Items...**: shows a checkbox list of items currently emitted by the plugin (disks, network adapters, devices, ...). Only checked items (including both rows of a W/R or ↑/↓ pair sharing the same label) are shown on the taskbar. Checking all clears the filter; checking a subset stores it under `HKCU\Software\TaskbarSysMon\PluginItems` (REG_MULTI_SZ). Enable the plugin first so its items appear in the list.
 - **Open plugins folder**: opens `%LOCALAPPDATA%\TaskbarSysMon\plugins`. New `.ini` files are detected within ~2 seconds.
 - **Refresh**: reloads the list.
-- **Plugin guide**: opens this document on GitHub.
+- **Guide**: opens this document on GitHub.
+- **Gallery**: opens [`docs/plugin-gallery.md`](plugin-gallery.md) on GitHub (official + community plugins with screenshots).
 - **Community**: opens [`community-plugins/README.md`](../community-plugins/README.md) on GitHub (plugin submission rules and checklist).
 
 ### 8. Notes

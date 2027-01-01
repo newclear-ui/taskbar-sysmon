@@ -110,6 +110,7 @@ const int IDC_SET_PLUGINX = 2044;
 const int IDC_SET_PLUGINCOMMUNITY = 2045;
 const int IDC_SET_PLUGIN_STACK = 2046;
 const int IDC_SET_PLUGINITEMS = 2047;
+const int IDC_SET_PLUGIN_GALLERY = 2048;
 const int IDC_PLUGINITEM_CHECK0 = 2300;
 const int kMaxPluginItemChoices = 16;
 const int IDC_SET_PLUGINROW0 = 2100;
@@ -2422,14 +2423,16 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                              IDC_SET_PLUGINROW0 + i, f);
             }
             MakePageCtrl(1, hwnd, 0, L"STATIC", L"", SS_LEFT, 28, 314, 404, 18, IDC_SET_PLUGINSTATUS, f);
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"플러그인 폴더 열기", L"Open plugins folder"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 28, 344, 124, 24, IDC_SET_PLUGINOPEN, f);
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"새로고침", L"Refresh"), BS_PUSHBUTTON | WS_TABSTOP, 160, 344, 68,
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"폴더 열기", L"Open folder"),
+                         BS_PUSHBUTTON | WS_TABSTOP, 28, 344, 88, 24, IDC_SET_PLUGINOPEN, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"새로고침", L"Refresh"), BS_PUSHBUTTON | WS_TABSTOP, 120, 344, 66,
                          24, IDC_SET_PLUGINREFRESH, f);
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"사용 설명서", L"Plugin guide"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 236, 344, 96, 24, IDC_SET_PLUGINHELP, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"사용 설명서", L"Guide"),
+                         BS_PUSHBUTTON | WS_TABSTOP, 190, 344, 84, 24, IDC_SET_PLUGINHELP, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"갤러리", L"Gallery"),
+                         BS_PUSHBUTTON | WS_TABSTOP, 278, 344, 70, 24, IDC_SET_PLUGIN_GALLERY, f);
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"커뮤니티", L"Community"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 340, 344, 88, 24, IDC_SET_PLUGINCOMMUNITY, f);
+                         BS_PUSHBUTTON | WS_TABSTOP, 352, 344, 76, 24, IDC_SET_PLUGINCOMMUNITY, f);
 
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"작업표시줄 표시 설정", L"Taskbar display"), BS_GROUPBOX, 12, 376,
                          436, 136, 0, f);
@@ -2594,6 +2597,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 ShellExecuteW(nullptr, L"open",
                               L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/docs/plugins.md", nullptr,
                               nullptr, SW_SHOWNORMAL);
+            } else if (id == IDC_SET_PLUGIN_GALLERY) {
+                ShellExecuteW(nullptr, L"open",
+                              L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/docs/plugin-gallery.md",
+                              nullptr, nullptr, SW_SHOWNORMAL);
             } else if (id == IDC_SET_PLUGINCOMMUNITY) {
                 ShellExecuteW(nullptr, L"open",
                               L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/community-plugins/README.md",
