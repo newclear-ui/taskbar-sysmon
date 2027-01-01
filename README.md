@@ -51,6 +51,7 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
   - 팬 속도를 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을 표시에서 자동으로 숨김
 - **저부하** — 1초 주기 갱신, 값 변경 시에만 다시 그림
 - **로그 보기** — 설정 창에서 로그 폴더를 열고 최근 로그 파일 선택. 파일당 256KB 제한, 사용자 경로 미기록, 포터블은 실행 폴더의 `logs`에 저장
+- **피드백** — 트레이 우클릭 → `로그 보내기...`: 이메일 주소(필수)와 설명을 입력하면 로그 파일을 만들고, 이메일·설명이 미리 채워진 GitHub 이슈 작성 페이지를 엽니다. 로그 파일은 로컬에만 생성되며 GitHub 페이지에서 직접 첨부합니다.
 - **자동 업데이트** — 기본 꺼짐. 켜면 GitHub 최신 릴리스를 주기적으로 확인하고 설치본을 내려받아 SHA-256 검증 후 실행 (UAC 승인 필요). 포터블은 확인만 하고 수동 설치 안내. 설정 → `업데이트` 탭에서 on/off 및 `지금 확인` (`autoUpdate`, 기본 0)
 - **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk`·무선 마우스 배터리 플러그인 포함. 설정 → `플러그인` 탭에서 플러그인별 표시 이름·컴팩트 표시·위치(`anchor`/`x`) 변경 가능. 사용·작성법·사용자 제작 플러그인 제출: [`docs/plugins.md`](docs/plugins.md)
 - **설정 섹션** — 설정 창을 `표시` / `플러그인` / `업데이트` 탭으로 분리
@@ -118,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ### 사용
 
-- **트레이 아이콘 우클릭**: `설정...`, `업데이트 확인...`, `소개...`, `위젯 다시 시작`, `종료`
+- **트레이 아이콘 우클릭**: `설정...`, `업데이트 확인...`, `로그 보내기...`, `소개...`, `위젯 다시 시작`, `종료`
 - **트레이 아이콘 왼쪽 더블클릭**: 설정 창
 - **설정 탭**: `표시`(배치, 줄 수, 표시 항목, 우선순위, GPU, 표시 옵션), `플러그인`(감지 목록, 폴더 열기, 새로고침, 사용 설명서, 커뮤니티), `업데이트`(현재 버전, 자동 업데이트, 지금 확인)
 - **설정 항목**: 배치, 줄 수, 표시 항목(메모리 포함), 우선순위, 최소 고정 열, 회전 간격, GPU 표시 on/off, GPU 선택(시스템 GPU 이름),
@@ -212,6 +213,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - The GPU row is hidden automatically when no supported GPU/metric is available
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
+- **Feedback** — tray right-click → `Send log...`: enter your email address (required) and an optional description; the app creates a local log report and opens a GitHub issue page prefilled with your email and description. Logs stay local until you attach the report on the GitHub page.
 - **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
 - **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk` and wireless mouse battery example plugins. Per-plugin taskbar name, compact size and position (`anchor`/`x`) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
 - **Settings sections** — Settings is split into `Display` / `Plugins` / `Update` tabs
@@ -279,7 +281,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ### Usage
 
-- **Right-click tray icon**: `Settings...`, `Check for updates...`, `About...`, `Restart widget`, `Exit`
+- **Right-click tray icon**: `Settings...`, `Check for updates...`, `Send log...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,

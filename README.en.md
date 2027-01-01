@@ -49,6 +49,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
 - **View log** — opens the log folder from Settings and selects the latest log. 256 KB per file, no user paths recorded, portable keeps logs in `logs\` next to the app
+- **Feedback** — tray right-click → `Send log...`: enter your email address (required) and an optional description; the app creates a local log report and opens a GitHub issue page prefilled with your email and description. Logs stay local until you attach the report on the GitHub page.
 - **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
 - **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk` and wireless mouse battery example plugins. Per-plugin taskbar name, compact size and position (`anchor`/`x`) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
 - **Settings sections** — Settings is split into `Display` / `Plugins` / `Update` tabs
@@ -116,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 ## Usage
 
-- **Right-click tray icon**: `Settings...`, `Check for updates...`, `About...`, `Restart widget`, `Exit`
+- **Right-click tray icon**: `Settings...`, `Check for updates...`, `Send log...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
 - **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,

@@ -50,6 +50,7 @@ const wchar_t* kBootstrapDll = L"TaskbarSysMonV2Bootstrap.dll";
 const wchar_t* kTrayWndClass = L"TaskbarSysMonV2AgentTrayWnd";
 const wchar_t* kSettingsWndClass = L"TaskbarSysMonV2SettingsWnd";
 const wchar_t* kAboutWndClass = L"TaskbarSysMonV2AboutWnd";
+const wchar_t* kFeedbackWndClass = L"TaskbarSysMonV2FeedbackWnd";
 const wchar_t* kSettingsRegKey = L"Software\\TaskbarSysMon";
 const wchar_t* kRunRegKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunValueName = L"TaskbarSysMonV2Agent";
@@ -63,6 +64,7 @@ const UINT IDM_ABOUT = 41002;
 const UINT IDM_RESTART = 41003;
 const UINT IDM_EXIT = 41004;
 const UINT IDM_CHECKUPDATE = 41005;
+const UINT IDM_SENDLOG = 41006;
 
 const int IDC_SET_PLACEMENT = 2001;
 const int IDC_SET_LINES = 2002;
@@ -109,11 +111,14 @@ const int IDC_SET_PLUGINROW0 = 2100;
 const int kMaxPluginRows = 8;
 const int IDC_ABOUT_CLOSE = 2020;
 const int IDC_ABOUT_GITHUB = 2021;
+const int IDC_FEEDBACK_EMAIL = 2200;
+const int IDC_FEEDBACK_MESSAGE = 2201;
 
 HINSTANCE g_hInst = nullptr;
 HWND g_hTrayWnd = nullptr;
 HWND g_hSettingsWnd = nullptr;
 HWND g_hAboutWnd = nullptr;
+HWND g_hFeedbackWnd = nullptr;
 HANDLE g_supStopEvent = nullptr;
 HANDLE g_supervisorThread = nullptr;
 NOTIFYICONDATAW g_nid{};
@@ -131,6 +136,7 @@ std::wstring g_pendingStatus;
 
 void OpenSettingsWindow();
 void OpenAboutWindow();
+void OpenFeedbackWindow(HWND owner);
 void RefreshTrayIconTip();
 
 inline const wchar_t* T(const wchar_t* ko, const wchar_t* en) { return g_english ? en : ko; }
@@ -2588,6 +2594,327 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+// ============================================================================
+// Feedback dialog (local log report + prefilled GitHub issue link)
+// ============================================================================
+std::string WideToUtf8String(const std::wstring& s) {
+    if (s.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return std::string();
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+bool LooksLikeEmail(const std::wstring& raw) {
+    std::wstring s = TrimW(raw);
+    if (s.empty() || s.size() > 254) return false;
+    size_t at = s.find(L'@');
+    if (at == std::wstring::npos || at == 0 || at + 1 >= s.size()) return false;
+    if (s.find(L'@', at + 1) != std::wstring::npos) return false;
+    for (wchar_t ch : s) {
+        if (iswspace(ch) || ch < 0x20) return false;
+    }
+    std::wstring domain = s.substr(at + 1);
+    if (domain.empty() || domain.front() == L'.' || domain.back() == L'.') return false;
+    if (domain.find(L"..") != std::wstring::npos) return false;
+    size_t dot = domain.rfind(L'.');
+    if (dot == std::wstring::npos || dot == 0 || domain.size() - dot - 1 < 2) return false;
+    return true;
+}
+
+std::wstring UrlEncodeUtf8(const std::wstring& s) {
+    static const wchar_t* hex = L"0123456789ABCDEF";
+    std::string bytes = WideToUtf8String(s);
+    std::wstring out;
+    out.reserve(bytes.size() * 3);
+    for (unsigned char c : bytes) {
+        bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                          c == '-' || c == '_' || c == '.' || c == '~';
+        if (unreserved) {
+            out.push_back(static_cast<wchar_t>(c));
+        } else {
+            out.push_back(L'%');
+            out.push_back(hex[(c >> 4) & 0xF]);
+            out.push_back(hex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
+std::wstring GetWindowsSummary() {
+    std::wstring product, version, build;
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0,
+                      KEY_READ | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+        auto readStr = [&](const wchar_t* name) -> std::wstring {
+            wchar_t buf[256] = {};
+            DWORD cb = sizeof(buf), type = 0;
+            if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &cb) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ)) {
+                return buf;
+            }
+            return L"";
+        };
+        product = readStr(L"ProductName");
+        version = readStr(L"DisplayVersion");
+        build = readStr(L"CurrentBuildNumber");
+        DWORD ubr = 0, cb = sizeof(ubr), type = 0;
+        if (RegQueryValueExW(key, L"UBR", nullptr, &type, reinterpret_cast<LPBYTE>(&ubr), &cb) == ERROR_SUCCESS &&
+            type == REG_DWORD) {
+            if (!build.empty()) build += L"." + std::to_wstring(ubr);
+        }
+        RegCloseKey(key);
+    }
+    std::wstring out = product.empty() ? L"Windows" : product;
+    if (!version.empty()) out += L" " + version;
+    if (!build.empty()) out += L" (build " + build + L")";
+    return out;
+}
+
+std::wstring GetSettingsSummary() {
+    std::wstring out;
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsRegKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return L"(none)";
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[256] = {};
+        DWORD nameLen = 256, type = 0, cb = 0;
+        LONG rc = RegEnumValueW(key, i, name, &nameLen, nullptr, &type, nullptr, &cb);
+        if (rc == ERROR_NO_MORE_ITEMS) break;
+        if (rc != ERROR_SUCCESS) continue;
+        if (type == REG_DWORD && cb == sizeof(DWORD)) {
+            DWORD value = 0;
+            DWORD size = sizeof(value);
+            if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(&value), &size) == ERROR_SUCCESS) {
+                out += std::wstring(name) + L"=" + std::to_wstring(value) + L"\r\n";
+            }
+        } else if ((type == REG_SZ || type == REG_EXPAND_SZ) && cb > 0 && cb <= 2048) {
+            std::wstring value(cb / sizeof(wchar_t) + 1, L'\0');
+            DWORD size = cb;
+            if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(value.data()), &size) ==
+                ERROR_SUCCESS) {
+                while (!value.empty() && value.back() == L'\0') value.pop_back();
+                if (value.size() > 200) value.resize(200);
+                out += std::wstring(name) + L"=" + value + L"\r\n";
+            }
+        }
+        if (out.size() > 4000) break;
+    }
+    RegCloseKey(key);
+    return out.empty() ? L"(none)" : out;
+}
+
+std::wstring ReadLogTail(const std::wstring& path, size_t maxBytes) {
+    std::string raw;
+    if (!ReadTextFile(path, raw) || raw.empty()) return L"";
+    if (raw.size() >= 3 && static_cast<unsigned char>(raw[0]) == 0xEF &&
+        static_cast<unsigned char>(raw[1]) == 0xBB && static_cast<unsigned char>(raw[2]) == 0xBF) {
+        raw.erase(0, 3);
+    }
+    if (raw.size() > maxBytes) raw.erase(0, raw.size() - maxBytes);
+    return Utf8ToWide(raw);
+}
+
+bool CreateFeedbackReport(const std::wstring& email, const std::wstring& message, std::wstring* outPath,
+                          std::wstring* outName) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t name[96] = {};
+    swprintf_s(name, L"TaskbarSysMon-feedback-%04d%02d%02d-%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour,
+               st.wMinute, st.wSecond);
+    std::wstring dir = UserDataDir() + L"\\feedback";
+    CreateDirectoryW(UserDataDir().c_str(), nullptr);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring path = dir + L"\\" + name;
+
+    std::wstring text;
+    text += L"Taskbar SysMon feedback report\r\n";
+    text += L"================================\r\n";
+    text += L"Email: " + email + L"\r\n";
+    text += L"App version: " + std::wstring(kAppVersion) + L"\r\n";
+    text += L"Windows: " + GetWindowsSummary() + L"\r\n";
+    wchar_t when[64] = {};
+    swprintf_s(when, L"%04d-%02d-%02d %02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    text += L"Generated: " + std::wstring(when) + L"\r\n\r\n";
+    text += L"Message:\r\n" + (message.empty() ? std::wstring(L"(none)") : message) + L"\r\n\r\n";
+    text += L"Settings:\r\n" + GetSettingsSummary() + L"\r\n";
+
+    std::wstring logDir = LogFolderPath();
+    if (!logDir.empty()) {
+        const wchar_t* logNames[] = {L"v2-agent.log", L"v2-agent.log.old", L"v2-widget.log",
+                                     L"v2-widget.log.old", L"v2-bootstrap.log", L"v2-bootstrap.log.old"};
+        for (const wchar_t* logName : logNames) {
+            std::wstring tail = ReadLogTail(logDir + L"\\" + logName, 128 * 1024);
+            if (tail.empty()) continue;
+            text += L"\r\n--- " + std::wstring(logName) + L" ---\r\n";
+            text += tail;
+            if (!tail.empty() && tail.back() != L'\n') text += L"\r\n";
+        }
+    }
+    wchar_t programData[MAX_PATH] = {};
+    DWORD pn = GetEnvironmentVariableW(L"ProgramData", programData, MAX_PATH);
+    if (pn > 0 && pn < MAX_PATH) {
+        std::wstring serviceTail = ReadLogTail(std::wstring(programData) + L"\\TaskbarSysMon\\service.log", 64 * 1024);
+        if (!serviceTail.empty()) {
+            text += L"\r\n--- service.log ---\r\n";
+            text += serviceTail;
+            if (serviceTail.back() != L'\n') text += L"\r\n";
+        }
+    }
+
+    std::string utf8 = "\xEF\xBB\xBF" + WideToUtf8String(text);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) return false;
+    size_t written = fwrite(utf8.data(), 1, utf8.size(), f);
+    fclose(f);
+    if (written != utf8.size()) return false;
+    if (outPath) *outPath = path;
+    if (outName) *outName = name;
+    return true;
+}
+
+bool CopyTextToClipboard(const std::wstring& text) {
+    if (!OpenClipboard(nullptr)) return false;
+    EmptyClipboard();
+    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (mem) {
+        void* p = GlobalLock(mem);
+        if (p) {
+            memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(mem);
+        }
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+    }
+    CloseClipboard();
+    return true;
+}
+
+std::wstring BuildFeedbackBody(const std::wstring& email, const std::wstring& message,
+                               const std::wstring& fileName) {
+    std::wstring body;
+    if (g_english) {
+        body += L"### Email\r\n" + email + L"\r\n\r\n";
+        body += L"### Description\r\n" + (message.empty() ? std::wstring(L"(none)") : message) + L"\r\n\r\n";
+        body += L"### Environment\r\n";
+        body += L"- Taskbar SysMon v" + std::wstring(kAppVersion) + L"\r\n";
+        body += L"- " + GetWindowsSummary() + L"\r\n";
+        body += L"- Log file: " + fileName + L" (please attach it below)\r\n\r\n";
+        body += L"<!-- The log file was created locally by Taskbar SysMon and is only uploaded when you attach it. -->";
+    } else {
+        body += L"### 이메일\r\n" + email + L"\r\n\r\n";
+        body += L"### 설명\r\n" + (message.empty() ? std::wstring(L"(없음)") : message) + L"\r\n\r\n";
+        body += L"### 환경\r\n";
+        body += L"- Taskbar SysMon v" + std::wstring(kAppVersion) + L"\r\n";
+        body += L"- " + GetWindowsSummary() + L"\r\n";
+        body += L"- 로그 파일: " + fileName + L" (아래에 첨부해 주세요)\r\n\r\n";
+        body += L"<!-- 로그 파일은 Taskbar SysMon이 로컬에서 생성했으며, 첨부하기 전까지 GitHub에 업로드되지 않습니다. -->";
+    }
+    return body;
+}
+
+void SendFeedbackFromDialog(HWND hwnd) {
+    wchar_t emailBuf[512] = {};
+    GetDlgItemTextW(hwnd, IDC_FEEDBACK_EMAIL, emailBuf, 512);
+    std::wstring email = TrimW(emailBuf);
+    if (!LooksLikeEmail(email)) {
+        MessageBoxW(hwnd, T(L"올바른 이메일 주소를 입력해 주세요.", L"Please enter a valid email address."),
+                    L"Taskbar SysMon", MB_OK | MB_ICONWARNING);
+        if (HWND edit = GetDlgItem(hwnd, IDC_FEEDBACK_EMAIL)) SetFocus(edit);
+        return;
+    }
+    std::wstring message;
+    if (HWND edit = GetDlgItem(hwnd, IDC_FEEDBACK_MESSAGE)) {
+        int len = GetWindowTextLengthW(edit);
+        if (len > 0) {
+            std::wstring buf(static_cast<size_t>(len) + 1, L'\0');
+            GetWindowTextW(edit, buf.data(), len + 1);
+            message = TrimW(buf.c_str());
+        }
+    }
+    if (message.size() > 500) message.resize(500);
+
+    std::wstring path, fileName;
+    if (!CreateFeedbackReport(email, message, &path, &fileName)) {
+        MessageBoxW(hwnd, T(L"로그 파일을 만들지 못했습니다.", L"Failed to create the log file."),
+                    L"Taskbar SysMon", MB_OK | MB_ICONERROR);
+        return;
+    }
+    std::wstring body = BuildFeedbackBody(email, message, fileName);
+    std::wstring title = L"[Feedback] Taskbar SysMon v" + std::wstring(kAppVersion);
+    std::wstring url = L"https://github.com/newclear-ui/taskbar-sysmon/issues/new?title=" + UrlEncodeUtf8(title) +
+                       L"&body=" + UrlEncodeUtf8(body);
+    Log(L"feedback: report created %ls", path.c_str());
+    DestroyWindow(hwnd);
+    HINSTANCE hi = ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(hi) <= 32) {
+        CopyTextToClipboard(url);
+        std::wstring text =
+            T(L"GitHub 페이지를 열지 못했습니다. 주소를 클립보드에 복사했습니다.\n브라우저에서 열어 주세요.\n\n",
+              L"Could not open the GitHub page. The address was copied to the clipboard.\nOpen it in your browser.\n\n") +
+            url + L"\n\n" + T(L"로그 파일: ", L"Log file: ") + path;
+        MessageBoxW(nullptr, text.c_str(), L"Taskbar SysMon", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+    } else {
+        CopyTextToClipboard(path);
+        std::wstring text =
+            T(L"로그 파일을 만들었습니다.\n\n", L"The log file has been created.\n\n") + path +
+            T(L"\n\n파일 경로를 클립보드에 복사했습니다.\n열린 GitHub 페이지에 이 파일을 첨부해 주세요.",
+              L"\n\nThe file path was copied to the clipboard.\nAttach this file on the GitHub page that just opened.");
+        MessageBoxW(nullptr, text.c_str(), L"Taskbar SysMon", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+    }
+}
+
+LRESULT CALLBACK FeedbackWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            HFONT f = g_uiFont ? g_uiFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            MakeCtrl(hwnd, 0, L"STATIC",
+                     T(L"이메일 주소(필수)와 설명을 입력하면 로그 파일을 만들고\nGitHub 이슈 페이지를 엽니다. 페이지에서 로그 파일을 첨부해 주세요.",
+                       L"Enter your email address (required) and an optional description.\nThe app creates a log file and opens the GitHub issue page. Attach the file there."),
+                     SS_LEFT, 16, 16, 408, 44, 0, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"이메일 주소 (필수):", L"Email address (required):"), SS_LEFT, 16, 74,
+                     132, 18, 0, f);
+            MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 152, 69, 272, 24,
+                     IDC_FEEDBACK_EMAIL, f);
+            MakeCtrl(hwnd, 0, L"STATIC", T(L"설명 (선택):", L"Description (optional):"), SS_LEFT, 16, 106, 132, 18,
+                     0, f);
+            MakeCtrl(hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"",
+                     ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP, 152, 101, 272, 110,
+                     IDC_FEEDBACK_MESSAGE, f);
+            MakeCtrl(hwnd, 0, L"STATIC",
+                     T(L"로그 파일은 %LOCALAPPDATA%\\TaskbarSysMon\\feedback 에 저장되며,\nGitHub 페이지에서 직접 첨부해야 합니다.",
+                       L"The log file is saved under %LOCALAPPDATA%\\TaskbarSysMon\\feedback\nand is attached by you on the GitHub page."),
+                     SS_LEFT, 16, 222, 408, 34, 0, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"GitHub로 보내기", L"Send via GitHub"),
+                     BS_DEFPUSHBUTTON | WS_TABSTOP, 202, 272, 132, 28, IDOK, f);
+            MakeCtrl(hwnd, 0, L"BUTTON", T(L"취소", L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, 344, 272, 80, 28, IDCANCEL,
+                     f);
+            return 0;
+        }
+        case WM_COMMAND: {
+            int id = LOWORD(wParam);
+            if (id == IDOK) {
+                SendFeedbackFromDialog(hwnd);
+            } else if (id == IDCANCEL) {
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            if (g_hFeedbackWnd == hwnd) g_hFeedbackWnd = nullptr;
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 void EnsureUiClasses() {
     static bool done = false;
     if (done) return;
@@ -2604,6 +2931,9 @@ void EnsureUiClasses() {
     RegisterClassW(&wc);
     wc.lpfnWndProc = AboutWndProc;
     wc.lpszClassName = kAboutWndClass;
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = FeedbackWndProc;
+    wc.lpszClassName = kFeedbackWndClass;
     RegisterClassW(&wc);
 }
 
@@ -2677,6 +3007,24 @@ void OpenAboutWindow() {
     BringToFront(h);
 }
 
+void OpenFeedbackWindow(HWND owner) {
+    if (g_hFeedbackWnd && IsWindow(g_hFeedbackWnd)) {
+        BringToFront(g_hFeedbackWnd);
+        return;
+    }
+    LoadLanguage();
+    EnsureUiClasses();
+    HWND h = CreateFixedWindow(kFeedbackWndClass, T(L"Taskbar SysMon - 로그 보내기", L"Taskbar SysMon - Send log"),
+                               440, 320, owner ? owner : g_hTrayWnd);
+    if (!h) {
+        Log(L"feedback window creation failed gle=%lu", GetLastError());
+        return;
+    }
+    g_hFeedbackWnd = h;
+    BringToFront(h);
+    if (HWND email = GetDlgItem(h, IDC_FEEDBACK_EMAIL)) SetFocus(email);
+}
+
 // ============================================================================
 // Tray icon + tray window
 // ============================================================================
@@ -2730,6 +3078,7 @@ void ShowTrayMenu(HWND hwnd) {
     if (!menu) return;
     AppendMenuW(menu, MF_STRING, IDM_SETTINGS, T(L"설정(&S)...", L"Settings(&S)..."));
     AppendMenuW(menu, MF_STRING, IDM_CHECKUPDATE, T(L"업데이트 확인(&U)", L"Check for updates(&U)"));
+    AppendMenuW(menu, MF_STRING, IDM_SENDLOG, T(L"로그 보내기(&L)...", L"Send log(&L)..."));
     AppendMenuW(menu, MF_STRING, IDM_ABOUT, T(L"소개(&A)...", L"About(&A)..."));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_RESTART, T(L"위젯 다시 시작(&R)", L"Restart widget(&R)"));
@@ -2786,6 +3135,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             switch (LOWORD(wParam)) {
                 case IDM_SETTINGS: OpenSettingsWindow(); break;
                 case IDM_CHECKUPDATE: TriggerTrayUpdateCheck(hwnd); break;
+                case IDM_SENDLOG: OpenFeedbackWindow(hwnd); break;
                 case IDM_ABOUT: OpenAboutWindow(); break;
                 case IDM_RESTART: {
                     DWORD pid = FindShellExplorerPid();
@@ -2860,6 +3210,7 @@ int cmdRun() {
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             if (g_hSettingsWnd && IsWindow(g_hSettingsWnd) && IsDialogMessageW(g_hSettingsWnd, &msg)) continue;
             if (g_hAboutWnd && IsWindow(g_hAboutWnd) && IsDialogMessageW(g_hAboutWnd, &msg)) continue;
+            if (g_hFeedbackWnd && IsWindow(g_hFeedbackWnd) && IsDialogMessageW(g_hFeedbackWnd, &msg)) continue;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

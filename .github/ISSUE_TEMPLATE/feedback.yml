@@ -1,0 +1,47 @@
+name: Feedback / Bug report
+description: Send feedback or a bug report for Taskbar SysMon (email required)
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Taskbar SysMon!
+        You can also use **Tray icon → Send log...** in the app: it creates a local log report and opens this page prefilled with your email.
+        Logs are created locally and are only uploaded when you attach them here.
+  - type: input
+    id: email
+    attributes:
+      label: Email address (required)
+      description: Used only to contact you about this feedback.
+      placeholder: name@example.com
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, or what would you like to see improved?
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Taskbar SysMon version
+      placeholder: e.g. 0.1.7
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / PC or laptop model
+      placeholder: e.g. Windows 11 24H2, Ryzen 5800X3D / ThinkPad T14 Gen 3
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log file
+      description: Drag and drop the TaskbarSysMon-feedback-*.txt file created by Send log... here.
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots (optional)
+      description: Drag and drop screenshots here. Include specs (CPU/GPU, laptop or motherboard model) if possible.
