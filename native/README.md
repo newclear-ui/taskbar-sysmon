@@ -100,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
       기호를 준비하지 못하면 여백 조정 없이 기존 방식(공간 충분 시 오른쪽, 부족 시 왼쪽 폴백)으로 동작합니다.
   - Windows 시작 시 자동 실행 (`HKCU\...\Run` 값 `TaskbarSysMonV2Agent`)
   - 자동 업데이트 (`autoUpdate`, 기본 0/꺼짐): GitHub 최신 릴리스 확인 → 설치본 다운로드 → SHA-256 검증 → 실행 (UAC 승인 필요; 포터블은 확인만)
-  - 플러그인 탭: 감지된 플러그인 목록, 플러그인 폴더 열기, 새로고침, 사용 설명서 링크
+  - 플러그인 탭: 감지된 플러그인 목록, 플러그인 폴더 열기, 새로고침, 사용 설명서 링크, 커뮤니티 링크
   - 설정 창은 `표시` / `플러그인` / `업데이트` 탭으로 구성
 - **플러그인**: `%LOCALAPPDATA%\TaskbarSysMon\plugins\*.ini` 또는 `<앱>\plugins\*.ini`의 외부 상주 프로세스 플러그인.
   `anchor`(`left`/`right`/`main-left`/`main-right`/`custom`)과 `x`로 작업표시줄의 다른 위치에 배치합니다.

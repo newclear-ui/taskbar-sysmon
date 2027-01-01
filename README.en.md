@@ -118,7 +118,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **Right-click tray icon**: `Settings...`, `Check for updates...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
-- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
+- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
   GPU visibility on/off, GPU selection, fan as %, memory as %, language (Korean / English), run at Windows startup,
   automatic updates, shift Start/apps left on right placement

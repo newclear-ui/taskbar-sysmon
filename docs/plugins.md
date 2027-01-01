@@ -193,7 +193,16 @@ END
 
 `anchor=custom`, `x=120` 정도로 두거나 설정 → 플러그인 탭에서 위치를 `직접 지정 (x)`로 고르면 메인 CPU/GPU 위젯과 떨어진 곳에 기기 상태를 배치할 수 있습니다. `mouse_battery_plugin.cpp`의 HID 열거·오버랩 입출력 코드를 기기 프로토콜에 맞게 바꿔 쓰면 됩니다.
 
-### 5. 설정 → 플러그인 탭
+### 5. 커뮤니티 플러그인 / 제출
+
+사용자가 만든 플러그인을 GitHub에 제출하고 공유할 수 있습니다.
+
+- **커뮤니티 플러그인 안내·제출 규칙**: [`community-plugins/README.md`](../community-plugins/README.md)
+- **간단 제출 (GitHub Issue)**: [Plugin submission 이슈 열기](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) — 소스와 `plugin.ini`를 `.zip`으로 첨부하거나 공개 저장소·gist 링크를 남깁니다. (GitHub 계정 필요)
+- **Pull Request 제출**: 저장소를 fork한 뒤 `community-plugins/<plugin-id>/`에 `plugin.ini`, 소스, `README.md`를 추가하고 PR을 엽니다.
+- **커뮤니티 목록**: 이 문서 맨 위의 [Community plugins / 사용자 제작 플러그인](#community-plugins--사용자-제작-플러그인) 표와 [`community-plugins/`](../community-plugins) 폴더에서 확인할 수 있습니다.
+
+### 6. 설정 → 플러그인 탭
 
 - **감지된 플러그인**: 현재 `.ini` 설정을 읽어 이름·ID·배치 위치를 체크박스 목록으로 표시합니다.
   - 체크하면 켜짐, 체크를 끄면 꺼짐이며 약 2초 내에 적용됩니다.
@@ -206,8 +215,9 @@ END
 - **플러그인 폴더 열기**: `%LOCALAPPDATA%\TaskbarSysMon\plugins` 폴더를 엽니다. 여기에 `.ini`와 실행 파일을 넣으면 2초 내에 자동으로 감지됩니다.
 - **새로고침**: 목록을 다시 읽습니다.
 - **사용 설명서**: 이 문서를 GitHub에서 엽니다.
+- **커뮤니티**: [`community-plugins/README.md`](../community-plugins/README.md)를 GitHub에서 엽니다. (플러그인 제출 방법·규칙)
 
-### 6. 주의 사항
+### 7. 주의 사항
 
 - 플러그인은 사용자 권한으로 실행됩니다. 관리자 권한이 필요한 작업은 하지 마세요.
 - 플러그인은 종료될 때까지 계속 실행되므로 루프 안에서 무거운 작업을 반복하지 말고, `Sleep`으로 갱신 간격을 두세요(권장 2~10초).
@@ -382,7 +392,16 @@ END
 
 Use `anchor=custom` and `x=120` (or choose `Custom (x)` in Settings → Plugins) to place it in a separate taskbar area away from the main CPU/GPU widget. The HID enumeration and overlapped I/O helpers in `mouse_battery_plugin.cpp` can be reused for other device protocols.
 
-### 5. Settings → Plugins tab
+### 5. Community plugins / submissions
+
+You can share plugins you made on GitHub.
+
+- **Community plugin guide and rules**: [`community-plugins/README.md`](../community-plugins/README.md)
+- **Easy submission (GitHub Issue)**: [Open a Plugin submission issue](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) — attach a `.zip` with source + `plugin.ini`, or link to a public repo/gist. (GitHub account required)
+- **Pull request**: fork the repo, add `plugin.ini`, source and `README.md` under `community-plugins/<plugin-id>/`, then open a PR.
+- **Community list**: see the [Community plugins table](#community-plugins--사용자-제작-플러그인) at the top of this document and the [`community-plugins/`](../community-plugins) folder.
+
+### 6. Settings → Plugins tab
 
 - **Detected plugins**: checkable list of discovered `.ini` configs with name/ID/placement.
   - Checked = on, unchecked = off; changes apply within ~2 seconds.
@@ -395,8 +414,9 @@ Use `anchor=custom` and `x=120` (or choose `Custom (x)` in Settings → Plugins)
 - **Open plugins folder**: opens `%LOCALAPPDATA%\TaskbarSysMon\plugins`. New `.ini` files are detected within ~2 seconds.
 - **Refresh**: reloads the list.
 - **Plugin guide**: opens this document on GitHub.
+- **Community**: opens [`community-plugins/README.md`](../community-plugins/README.md) on GitHub (plugin submission rules and checklist).
 
-### 6. Notes
+### 7. Notes
 
 - Plugins run with normal user privileges. Do not perform admin-only actions.
 - Plugins stay alive; keep loops light and sleep 2–10 seconds between updates.

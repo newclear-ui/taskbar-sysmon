@@ -120,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **트레이 아이콘 우클릭**: `설정...`, `업데이트 확인...`, `소개...`, `위젯 다시 시작`, `종료`
 - **트레이 아이콘 왼쪽 더블클릭**: 설정 창
-- **설정 탭**: `표시`(배치, 줄 수, 표시 항목, 우선순위, GPU, 표시 옵션), `플러그인`(감지 목록, 폴더 열기, 새로고침, 사용 설명서), `업데이트`(현재 버전, 자동 업데이트, 지금 확인)
+- **설정 탭**: `표시`(배치, 줄 수, 표시 항목, 우선순위, GPU, 표시 옵션), `플러그인`(감지 목록, 폴더 열기, 새로고침, 사용 설명서, 커뮤니티), `업데이트`(현재 버전, 자동 업데이트, 지금 확인)
 - **설정 항목**: 배치, 줄 수, 표시 항목(메모리 포함), 우선순위, 최소 고정 열, 회전 간격, GPU 표시 on/off, GPU 선택(시스템 GPU 이름),
   팬 속도 % 표시, 메모리 사용량 % 표시,
   언어 (한국어 / English), Windows 시작 시 자동 실행, 자동 업데이트, 오른쪽 배치 시 시작·앱 목록 왼쪽 이동
@@ -281,7 +281,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **Right-click tray icon**: `Settings...`, `Check for updates...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
-- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
+- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide, community), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
   GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, automatic updates, shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.

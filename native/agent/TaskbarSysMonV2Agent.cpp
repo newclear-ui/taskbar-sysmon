@@ -104,6 +104,7 @@ const int IDC_SET_PLUGINLABEL = 2041;
 const int IDC_SET_PLUGINCOMPACT = 2042;
 const int IDC_SET_PLUGINANCHOR = 2043;
 const int IDC_SET_PLUGINX = 2044;
+const int IDC_SET_PLUGINCOMMUNITY = 2045;
 const int IDC_SET_PLUGINROW0 = 2100;
 const int kMaxPluginRows = 8;
 const int IDC_ABOUT_CLOSE = 2020;
@@ -2284,11 +2285,13 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             MakePageCtrl(1, hwnd, 0, L"STATIC", L"", SS_LEFT, 28, 314, 404, 18, IDC_SET_PLUGINSTATUS, f);
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"플러그인 폴더 열기", L"Open plugins folder"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 28, 344, 140, 24, IDC_SET_PLUGINOPEN, f);
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"새로고침", L"Refresh"), BS_PUSHBUTTON | WS_TABSTOP, 176, 344, 76,
+                         BS_PUSHBUTTON | WS_TABSTOP, 28, 344, 124, 24, IDC_SET_PLUGINOPEN, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"새로고침", L"Refresh"), BS_PUSHBUTTON | WS_TABSTOP, 160, 344, 68,
                          24, IDC_SET_PLUGINREFRESH, f);
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"사용 설명서", L"Plugin guide"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 260, 344, 128, 24, IDC_SET_PLUGINHELP, f);
+                         BS_PUSHBUTTON | WS_TABSTOP, 236, 344, 96, 24, IDC_SET_PLUGINHELP, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"커뮤니티", L"Community"),
+                         BS_PUSHBUTTON | WS_TABSTOP, 340, 344, 88, 24, IDC_SET_PLUGINCOMMUNITY, f);
 
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"작업표시줄 표시 설정", L"Taskbar display"), BS_GROUPBOX, 12, 376,
                          436, 136, 0, f);
@@ -2443,6 +2446,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 ShellExecuteW(nullptr, L"open",
                               L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/docs/plugins.md", nullptr,
                               nullptr, SW_SHOWNORMAL);
+            } else if (id == IDC_SET_PLUGINCOMMUNITY) {
+                ShellExecuteW(nullptr, L"open",
+                              L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/community-plugins/README.md",
+                              nullptr, nullptr, SW_SHOWNORMAL);
             } else if (id >= IDC_SET_PLUGINROW0 && id < IDC_SET_PLUGINROW0 + kMaxPluginRows && code == BN_CLICKED) {
                 int idx = id - IDC_SET_PLUGINROW0;
                 if (idx >= 0 && idx < g_pluginRowCount && !g_pluginRowIds[idx].empty()) {
