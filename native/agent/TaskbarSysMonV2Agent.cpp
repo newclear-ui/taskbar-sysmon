@@ -98,6 +98,11 @@ const int IDC_SET_PLUGINREFRESH = 2036;
 const int IDC_SET_PLUGINSTATUS = 2037;
 const int IDC_SET_UPDATEOPEN = 2038;
 const int IDC_SET_PLUGINHELP = 2039;
+const int IDC_SET_PLUGINEDITCOMBO = 2040;
+const int IDC_SET_PLUGINLABEL = 2041;
+const int IDC_SET_PLUGINCOMPACT = 2042;
+const int IDC_SET_PLUGINANCHOR = 2043;
+const int IDC_SET_PLUGINX = 2044;
 const int IDC_SET_PLUGINROW0 = 2100;
 const int kMaxPluginRows = 8;
 const int IDC_ABOUT_CLOSE = 2020;
@@ -297,9 +302,12 @@ struct PluginItem {
 
 struct PluginConfig {
     std::wstring id, name, anchor, command, args, configPath, configDir;
+    std::wstring devices;       // optional model/device names shown in the Settings plugin list
+    std::wstring labelOverride; // comma-separated taskbar labels for items, empty = use plugin labels
     int x = 0;
     int order = 100;
     bool enabled = true;
+    bool compact = false;
 };
 
 PluginConfig LoadPluginConfig(const std::wstring& path) {
@@ -317,6 +325,7 @@ PluginConfig LoadPluginConfig(const std::wstring& path) {
     };
     c.id = get(L"id", stem.c_str());
     c.name = get(L"name", c.id.c_str());
+    c.devices = get(L"devices", L"");
     c.command = get(L"command", L"");
     c.args = get(L"args", L"");
     c.anchor = get(L"anchor", L"main-right");
@@ -329,6 +338,7 @@ PluginConfig LoadPluginConfig(const std::wstring& path) {
     c.enabled = _wtoi(get(L"enabled", L"1").c_str()) != 0;
     if (c.id.size() > 31) c.id.resize(31);
     if (c.name.size() > 47) c.name.resize(47);
+    if (c.devices.size() > 80) c.devices.resize(80);
     if (!c.command.empty()) {
         wchar_t expanded[MAX_PATH * 2] = {};
         if (ExpandEnvironmentStringsW(c.command.c_str(), expanded, MAX_PATH * 2) > 0 && expanded[0]) {
@@ -367,6 +377,131 @@ bool SetPluginOverride(const std::wstring& id, bool enabled) {
     return rc == ERROR_SUCCESS;
 }
 
+const wchar_t* kPluginNameKey = L"Software\\TaskbarSysMon\\PluginNames";
+const wchar_t* kPluginCompactKey = L"Software\\TaskbarSysMon\\PluginCompact";
+
+bool RegistryReadString(const wchar_t* subkey, const std::wstring& name, std::wstring* out) {
+    if (out) out->clear();
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+    DWORD type = 0, cb = 0;
+    LONG rc = RegQueryValueExW(key, name.c_str(), nullptr, &type, nullptr, &cb);
+    if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || cb == 0) {
+        RegCloseKey(key);
+        return false;
+    }
+    std::wstring value(cb / sizeof(wchar_t) + 1, L'\0');
+    rc = RegQueryValueExW(key, name.c_str(), nullptr, &type, reinterpret_cast<LPBYTE>(value.data()), &cb);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS) return false;
+    while (!value.empty() && value.back() == L'\0') value.pop_back();
+    if (value.empty()) return false;
+    if (out) *out = value;
+    return true;
+}
+
+bool RegistryWriteString(const wchar_t* subkey, const std::wstring& name, const std::wstring& value) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return false;
+    LONG rc = ERROR_SUCCESS;
+    if (value.empty()) {
+        rc = RegDeleteValueW(key, name.c_str());
+        if (rc == ERROR_FILE_NOT_FOUND) rc = ERROR_SUCCESS;
+    } else {
+        rc = RegSetValueExW(key, name.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                            static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    }
+    RegCloseKey(key);
+    return rc == ERROR_SUCCESS;
+}
+
+bool RegistryReadDword(const wchar_t* subkey, const std::wstring& name, DWORD* out) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+    DWORD type = 0, data = 0, cb = sizeof(data);
+    LONG rc = RegQueryValueExW(key, name.c_str(), nullptr, &type, reinterpret_cast<LPBYTE>(&data), &cb);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || type != REG_DWORD) return false;
+    if (out) *out = data;
+    return true;
+}
+
+bool RegistryWriteDword(const wchar_t* subkey, const std::wstring& name, DWORD value) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return false;
+    LONG rc = RegSetValueExW(key, name.c_str(), 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+    return rc == ERROR_SUCCESS;
+}
+
+bool PluginNameOverride(const std::wstring& id, std::wstring* out) {
+    std::wstring value;
+    if (!RegistryReadString(kPluginNameKey, id, &value)) return false;
+    value = TrimW(value);
+    if (value.empty()) return false;
+    if (value.size() > 255) value.resize(255);
+    if (out) *out = value;
+    return true;
+}
+
+bool SetPluginNameOverride(const std::wstring& id, const std::wstring& value) {
+    return RegistryWriteString(kPluginNameKey, id, TrimW(value));
+}
+
+bool PluginCompactValue(const std::wstring& id, bool* out) {
+    DWORD value = 0;
+    if (!RegistryReadDword(kPluginCompactKey, id, &value)) return false;
+    if (out) *out = value != 0;
+    return true;
+}
+
+bool SetPluginCompactValue(const std::wstring& id, bool compact) {
+    return RegistryWriteDword(kPluginCompactKey, id, compact ? 1u : 0u);
+}
+
+const wchar_t* kPluginAnchorKey = L"Software\\TaskbarSysMon\\PluginAnchor";
+const wchar_t* kPluginXKey = L"Software\\TaskbarSysMon\\PluginX";
+
+bool ValidPluginAnchor(const std::wstring& anchor) {
+    return anchor == L"left" || anchor == L"right" || anchor == L"main-left" || anchor == L"main-right" ||
+           anchor == L"custom";
+}
+
+bool PluginAnchorOverride(const std::wstring& id, std::wstring* out) {
+    std::wstring value;
+    if (!RegistryReadString(kPluginAnchorKey, id, &value)) return false;
+    value = TrimW(value);
+    if (!ValidPluginAnchor(value)) return false;
+    if (out) *out = value;
+    return true;
+}
+
+bool SetPluginAnchorOverride(const std::wstring& id, const std::wstring& anchor) {
+    if (!ValidPluginAnchor(anchor)) return false;
+    return RegistryWriteString(kPluginAnchorKey, id, anchor);
+}
+
+bool PluginXOverride(const std::wstring& id, int* out) {
+    DWORD value = 0;
+    if (!RegistryReadDword(kPluginXKey, id, &value)) return false;
+    int x = static_cast<int>(static_cast<int32_t>(value));
+    if (x < -10000) x = -10000;
+    if (x > 10000) x = 10000;
+    if (out) *out = x;
+    return true;
+}
+
+bool SetPluginXOverride(const std::wstring& id, int x) {
+    if (x < -10000) x = -10000;
+    if (x > 10000) x = 10000;
+    DWORD value = static_cast<DWORD>(static_cast<int32_t>(x));
+    return RegistryWriteDword(kPluginXKey, id, value);
+}
+
 void CollectPluginConfigs(const std::wstring& dir, std::map<std::wstring, PluginConfig>& configs) {
     std::wstring pattern = dir + L"\\*.ini";
     WIN32_FIND_DATAW fd{};
@@ -379,6 +514,14 @@ void CollectPluginConfigs(const std::wstring& dir, std::map<std::wstring, Plugin
         if (c.id.empty() || c.command.empty()) continue;
         bool overrideValue = true;
         if (PluginOverrideValue(c.id, &overrideValue)) c.enabled = overrideValue;
+        std::wstring labelOverride;
+        if (PluginNameOverride(c.id, &labelOverride)) c.labelOverride = labelOverride;
+        bool compact = false;
+        if (PluginCompactValue(c.id, &compact)) c.compact = compact;
+        std::wstring anchorOverride;
+        if (PluginAnchorOverride(c.id, &anchorOverride)) c.anchor = anchorOverride;
+        int xOverride = 0;
+        if (PluginXOverride(c.id, &xOverride)) c.x = xOverride;
         configs[c.id] = c;
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -527,6 +670,20 @@ bool StartPluginProcess(const std::shared_ptr<PluginRuntime>& rt) {
     return true;
 }
 
+std::vector<std::wstring> SplitPluginLabels(const std::wstring& text) {
+    std::vector<std::wstring> out;
+    if (text.empty()) return out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t comma = text.find(L',', start);
+        std::wstring part = text.substr(start, comma == std::wstring::npos ? std::wstring::npos : comma - start);
+        out.push_back(TrimW(part));
+        if (comma == std::wstring::npos) break;
+        start = comma + 1;
+    }
+    return out;
+}
+
 void PublishPlugins(tsmplugin::StateShm* view) {
     if (!view) return;
     std::vector<tsmplugin::PluginShm> out;
@@ -547,14 +704,19 @@ void PublishPlugins(tsmplugin::StateShm* view) {
             p.x = rt->cfg.x;
             p.order = rt->cfg.order;
             p.enabled = rt->cfg.enabled ? 1 : 0;
+            p.compact = rt->cfg.compact ? 1 : 0;
+            const std::vector<std::wstring> aliases = SplitPluginLabels(rt->cfg.labelOverride);
             std::lock_guard<std::mutex> lock2(rt->mtx);
             int n = static_cast<int>(std::min<size_t>(rt->items.size(), tsmplugin::kMaxItems));
             p.itemCount = n;
             for (int i = 0; i < n; ++i) {
                 const auto& it = rt->items[static_cast<size_t>(i)];
+                std::wstring label = it.label;
+                size_t index = static_cast<size_t>(i);
+                if (index < aliases.size() && !aliases[index].empty()) label = aliases[index];
                 wcsncpy_s(p.items[i].icon, it.icon.c_str(), _TRUNCATE);
                 wcsncpy_s(p.items[i].tone, it.tone.c_str(), _TRUNCATE);
-                wcsncpy_s(p.items[i].label, it.label.c_str(), _TRUNCATE);
+                wcsncpy_s(p.items[i].label, label.c_str(), _TRUNCATE);
                 wcsncpy_s(p.items[i].value, it.value.c_str(), _TRUNCATE);
             }
             out.push_back(p);
@@ -1649,10 +1811,13 @@ bool ReadSettingsControls(HWND dlg, UiConfig& c) {
     return true;
 }
 
+bool ApplyPluginDisplaySettings(HWND hwnd);
+
 void SettingsApply(HWND dlg, bool closeAfter) {
     UiConfig c;
     if (!ReadSettingsControls(dlg, c)) return;
     bool ok = SaveUiConfig(c);
+    ok = ApplyPluginDisplaySettings(dlg) && ok;
     bool autorun = IsDlgButtonChecked(dlg, IDC_SET_AUTORUN) == BST_CHECKED;
     ok = SetAutorunPref(autorun) && ok;
     if (ok) Log(L"settings saved from UI: placement=%ls lines=%d order=%ls minVisible=%d rotate=%d showGpu=%d gpu=%d fanPct=%d memPct=%d icons=%d autoUpdate=%d autorun=%d shiftLeft=%d language=%ls",
@@ -1780,6 +1945,7 @@ std::vector<HWND> g_settingsPageCtrls[3];
 int g_settingsPage = 0;
 const UINT_PTR kSettingsTimerId = 1;
 std::wstring g_pluginRowIds[kMaxPluginRows];
+std::vector<PluginConfig> g_pluginRowConfigs;
 int g_pluginRowCount = 0;
 
 HWND MakePageCtrl(int page, HWND parent, DWORD exStyle, LPCWSTR cls, LPCWSTR text, DWORD style, int x, int y, int w,
@@ -1806,6 +1972,86 @@ void OpenPluginFolder() {
     ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void LoadPluginEditControls(HWND hwnd) {
+    HWND combo = GetDlgItem(hwnd, IDC_SET_PLUGINEDITCOMBO);
+    HWND edit = GetDlgItem(hwnd, IDC_SET_PLUGINLABEL);
+    HWND chk = GetDlgItem(hwnd, IDC_SET_PLUGINCOMPACT);
+    if (!combo || !edit || !chk) return;
+    int sel = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+    std::wstring id;
+    if (sel >= 0 && sel < g_pluginRowCount) id = g_pluginRowIds[static_cast<size_t>(sel)];
+    HWND anchorCombo = GetDlgItem(hwnd, IDC_SET_PLUGINANCHOR);
+    HWND xEdit = GetDlgItem(hwnd, IDC_SET_PLUGINX);
+    if (id.empty()) {
+        SetWindowTextW(edit, L"");
+        CheckDlgButton(hwnd, IDC_SET_PLUGINCOMPACT, BST_UNCHECKED);
+        if (anchorCombo) SendMessageW(anchorCombo, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
+        if (xEdit) SetWindowTextW(xEdit, L"");
+        EnableWindow(edit, FALSE);
+        EnableWindow(chk, FALSE);
+        if (anchorCombo) EnableWindow(anchorCombo, FALSE);
+        if (xEdit) EnableWindow(xEdit, FALSE);
+        return;
+    }
+    std::wstring name;
+    PluginNameOverride(id, &name);
+    SetWindowTextW(edit, name.c_str());
+    bool compact = false;
+    PluginCompactValue(id, &compact);
+    CheckDlgButton(hwnd, IDC_SET_PLUGINCOMPACT, compact ? BST_CHECKED : BST_UNCHECKED);
+    std::wstring anchor = L"main-right";
+    int x = 0;
+    if (static_cast<size_t>(sel) < g_pluginRowConfigs.size()) {
+        anchor = g_pluginRowConfigs[static_cast<size_t>(sel)].anchor;
+        x = g_pluginRowConfigs[static_cast<size_t>(sel)].x;
+    }
+    int anchorSel = 3;
+    if (anchor == L"left") anchorSel = 0;
+    else if (anchor == L"right") anchorSel = 1;
+    else if (anchor == L"main-left") anchorSel = 2;
+    else if (anchor == L"custom") anchorSel = 4;
+    if (anchorCombo) SendMessageW(anchorCombo, CB_SETCURSEL, static_cast<WPARAM>(anchorSel), 0);
+    if (xEdit) {
+        wchar_t xbuf[32];
+        swprintf_s(xbuf, L"%d", x);
+        SetWindowTextW(xEdit, xbuf);
+    }
+    EnableWindow(edit, TRUE);
+    EnableWindow(chk, TRUE);
+    if (anchorCombo) EnableWindow(anchorCombo, TRUE);
+    if (xEdit) EnableWindow(xEdit, anchorSel == 4);
+}
+
+bool ApplyPluginDisplaySettings(HWND hwnd) {
+    HWND combo = GetDlgItem(hwnd, IDC_SET_PLUGINEDITCOMBO);
+    if (!combo) return true;
+    int sel = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+    if (sel < 0 || sel >= g_pluginRowCount) return true;
+    const std::wstring id = g_pluginRowIds[static_cast<size_t>(sel)];
+    if (id.empty()) return true;
+    wchar_t buf[512] = {};
+    HWND edit = GetDlgItem(hwnd, IDC_SET_PLUGINLABEL);
+    if (edit) GetWindowTextW(edit, buf, 512);
+    std::wstring label = TrimW(buf);
+    if (label.size() > 255) label.resize(255);
+    bool compact = IsDlgButtonChecked(hwnd, IDC_SET_PLUGINCOMPACT) == BST_CHECKED;
+    static const wchar_t* kAnchors[] = {L"left", L"right", L"main-left", L"main-right", L"custom"};
+    int anchorSel = static_cast<int>(SendDlgItemMessageW(hwnd, IDC_SET_PLUGINANCHOR, CB_GETCURSEL, 0, 0));
+    std::wstring anchor = (anchorSel >= 0 && anchorSel < 5) ? kAnchors[anchorSel] : L"main-right";
+    wchar_t xbuf[64] = {};
+    GetDlgItemTextW(hwnd, IDC_SET_PLUGINX, xbuf, 64);
+    int x = _wtoi(xbuf);
+    if (x < -10000) x = -10000;
+    if (x > 10000) x = 10000;
+    bool ok = SetPluginNameOverride(id, label);
+    ok = SetPluginCompactValue(id, compact) && ok;
+    ok = SetPluginAnchorOverride(id, anchor) && ok;
+    ok = SetPluginXOverride(id, x) && ok;
+    Log(L"plugin: display id=%ls label=\"%ls\" compact=%d anchor=%ls x=%d", id.c_str(), label.c_str(),
+        compact ? 1 : 0, anchor.c_str(), x);
+    return ok;
+}
+
 void RefreshPluginList(HWND hwnd) {
     std::map<std::wstring, PluginConfig> configs;
     CollectPluginConfigs(AppPluginDir(), configs);
@@ -1816,7 +2062,17 @@ void RefreshPluginList(HWND hwnd) {
         if (a.order != b.order) return a.order < b.order;
         return a.id < b.id;
     });
+    HWND editCombo = GetDlgItem(hwnd, IDC_SET_PLUGINEDITCOMBO);
+    std::wstring oldEditId;
+    if (editCombo) {
+        int oldSel = static_cast<int>(SendMessageW(editCombo, CB_GETCURSEL, 0, 0));
+        if (oldSel >= 0 && oldSel < g_pluginRowCount) oldEditId = g_pluginRowIds[static_cast<size_t>(oldSel)];
+    }
     g_pluginRowCount = std::min<int>(static_cast<int>(list.size()), kMaxPluginRows);
+    g_pluginRowConfigs.clear();
+    for (int i = 0; i < g_pluginRowCount; ++i) g_pluginRowConfigs.push_back(list[static_cast<size_t>(i)]);
+    if (editCombo) SendMessageW(editCombo, CB_RESETCONTENT, 0, 0);
+    int editSelect = g_pluginRowCount > 0 ? 0 : -1;
     for (int i = 0; i < kMaxPluginRows; ++i) {
         HWND chk = GetDlgItem(hwnd, IDC_SET_PLUGINROW0 + i);
         if (!chk) continue;
@@ -1829,9 +2085,22 @@ void RefreshPluginList(HWND hwnd) {
             } else {
                 swprintf_s(line, L"%ls (%ls)  —  %ls", c.name.c_str(), c.id.c_str(), c.anchor.c_str());
             }
-            SetWindowTextW(chk, line);
+            if (!c.devices.empty()) {
+                std::wstring row(line);
+                row += L"  ·  ";
+                row += c.devices;
+                SetWindowTextW(chk, row.c_str());
+            } else {
+                SetWindowTextW(chk, line);
+            }
             CheckDlgButton(hwnd, IDC_SET_PLUGINROW0 + i, c.enabled ? BST_CHECKED : BST_UNCHECKED);
             ShowWindow(chk, g_settingsPage == 1 ? SW_SHOWNA : SW_HIDE);
+            if (editCombo) {
+                wchar_t item[160];
+                swprintf_s(item, L"%ls (%ls)", c.name.c_str(), c.id.c_str());
+                SendMessageW(editCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+                if (!oldEditId.empty() && c.id == oldEditId) editSelect = i;
+            }
         } else {
             g_pluginRowIds[i].clear();
             SetWindowTextW(chk, L"");
@@ -1839,6 +2108,8 @@ void RefreshPluginList(HWND hwnd) {
             ShowWindow(chk, SW_HIDE);
         }
     }
+    if (editCombo) SendMessageW(editCombo, CB_SETCURSEL, editSelect, 0);
+    LoadPluginEditControls(hwnd);
     wchar_t st[200];
     swprintf_s(st, T(L"감지된 플러그인: %d개 (체크하면 켜짐)", L"Detected plugins: %d (checked = on)"),
                static_cast<int>(list.size()));
@@ -1975,37 +2246,75 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                          BS_AUTOCHECKBOX | WS_TABSTOP, 16, 538, 260, 20, IDC_SET_AUTORUN, f);
 
             // ---- Page 1: Plugins ----
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"플러그인", L"Plugins"), BS_GROUPBOX, 12, 44, 436, 104, 0, f);
-            MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"플러그인 폴더:", L"Plugin folder:"), SS_LEFT, 28, 68, 96, 18, 0,
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"플러그인", L"Plugins"), BS_GROUPBOX, 12, 44, 436, 88, 0, f);
+            MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"플러그인 폴더:", L"Plugin folder:"), SS_LEFT, 28, 64, 96, 18, 0,
                          f);
-            MakePageCtrl(1, hwnd, 0, L"STATIC", L"%LOCALAPPDATA%\\TaskbarSysMon\\plugins\\*.ini", SS_LEFT, 128, 68,
+            MakePageCtrl(1, hwnd, 0, L"STATIC", L"%LOCALAPPDATA%\\TaskbarSysMon\\plugins\\*.ini", SS_LEFT, 128, 64,
                          304, 18, 0, f);
             MakePageCtrl(1, hwnd, 0, L"STATIC",
                          T(L"폴더에 .ini 파일을 넣으면 자동으로 감지됩니다.\n"
                            L"배치: anchor = left / right / main-left / main-right / custom (+x)",
                            L"Drop .ini files in the folder; they are detected automatically.\n"
                            L"Placement: left / right / main-left / main-right / custom (+x)"),
-                         SS_LEFT, 28, 92, 404, 44, 0, f);
+                         SS_LEFT, 28, 84, 404, 40, 0, f);
 
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"감지된 플러그인", L"Detected plugins"), BS_GROUPBOX, 12, 160, 436,
-                         286, 0, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"감지된 플러그인", L"Detected plugins"), BS_GROUPBOX, 12, 140, 436,
+                         196, 0, f);
             for (int i = 0; i < kMaxPluginRows; ++i) {
-                MakePageCtrl(1, hwnd, 0, L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 184 + i * 22, 404, 20,
+                MakePageCtrl(1, hwnd, 0, L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, 28, 160 + i * 19, 404, 18,
                              IDC_SET_PLUGINROW0 + i, f);
             }
-            MakePageCtrl(1, hwnd, 0, L"STATIC", L"", SS_LEFT, 28, 368, 404, 18, IDC_SET_PLUGINSTATUS, f);
+            MakePageCtrl(1, hwnd, 0, L"STATIC", L"", SS_LEFT, 28, 314, 404, 18, IDC_SET_PLUGINSTATUS, f);
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"플러그인 폴더 열기", L"Open plugins folder"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 28, 398, 140, 28, IDC_SET_PLUGINOPEN, f);
-            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"새로고침", L"Refresh"), BS_PUSHBUTTON | WS_TABSTOP, 176, 398, 76,
-                         28, IDC_SET_PLUGINREFRESH, f);
+                         BS_PUSHBUTTON | WS_TABSTOP, 28, 344, 140, 24, IDC_SET_PLUGINOPEN, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"새로고침", L"Refresh"), BS_PUSHBUTTON | WS_TABSTOP, 176, 344, 76,
+                         24, IDC_SET_PLUGINREFRESH, f);
             MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"사용 설명서", L"Plugin guide"),
-                         BS_PUSHBUTTON | WS_TABSTOP, 260, 398, 128, 28, IDC_SET_PLUGINHELP, f);
+                         BS_PUSHBUTTON | WS_TABSTOP, 260, 344, 128, 24, IDC_SET_PLUGINHELP, f);
+
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"작업표시줄 표시 설정", L"Taskbar display"), BS_GROUPBOX, 12, 376,
+                         436, 136, 0, f);
+            MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"편집할 플러그인:", L"Plugin:"), SS_LEFT, 28, 397, 96, 18, 0, f);
+            HWND editCombo = MakePageCtrl(1, hwnd, 0, L"COMBOBOX", L"",
+                                          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 128, 392, 156, 200,
+                                          IDC_SET_PLUGINEDITCOMBO, f);
+            MakePageCtrl(1, hwnd, 0, L"BUTTON", T(L"작게 표시 (컴팩트)", L"Compact size"),
+                         BS_AUTOCHECKBOX | WS_TABSTOP, 296, 395, 140, 22, IDC_SET_PLUGINCOMPACT, f);
+            MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"위치:", L"Position:"), SS_LEFT, 28, 423, 40, 18, 0, f);
+            HWND anchorCombo = MakePageCtrl(1, hwnd, 0, L"COMBOBOX", L"",
+                                            CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 70, 418, 150, 220,
+                                            IDC_SET_PLUGINANCHOR, f);
+            if (anchorCombo) {
+                SendMessageW(anchorCombo, CB_ADDSTRING, 0,
+                             reinterpret_cast<LPARAM>(T(L"왼쪽 (날씨 옆)", L"Left (weather side)")));
+                SendMessageW(anchorCombo, CB_ADDSTRING, 0,
+                             reinterpret_cast<LPARAM>(T(L"오른쪽 (트레이 옆)", L"Right (tray side)")));
+                SendMessageW(anchorCombo, CB_ADDSTRING, 0,
+                             reinterpret_cast<LPARAM>(T(L"메인 왼쪽", L"Main left")));
+                SendMessageW(anchorCombo, CB_ADDSTRING, 0,
+                             reinterpret_cast<LPARAM>(T(L"메인 오른쪽", L"Main right")));
+                SendMessageW(anchorCombo, CB_ADDSTRING, 0,
+                             reinterpret_cast<LPARAM>(T(L"직접 지정 (x)", L"Custom (x)")));
+            }
+            MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"X(px):", L"X(px):"), SS_LEFT, 230, 423, 42, 18, 0, f);
+            MakePageCtrl(1, hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 274, 418, 56, 22,
+                         IDC_SET_PLUGINX, f);
+            MakePageCtrl(1, hwnd, 0, L"STATIC", T(L"작업표시줄 이름:", L"Taskbar name:"), SS_LEFT, 28, 449, 96, 18, 0,
+                         f);
+            MakePageCtrl(1, hwnd, WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 128, 444, 312, 22,
+                         IDC_SET_PLUGINLABEL, f);
             MakePageCtrl(1, hwnd, 0, L"STATIC",
-                         T(L"각 플러그인은 별도 프로세스로 실행되며, 작성 방법·아이콘·프로토콜은\n"
+                         T(L"이름을 비우면 플러그인이 보낸 원래 이름을 사용합니다. 여러 항목은 쉼표로 구분해 순서대로 지정합니다. (예: X11, VXE R1)",
+                           L"Leave empty to use the plugin's own labels. Separate multiple items with commas in order (e.g. X11, VXE R1)."),
+                         SS_LEFT, 28, 470, 408, 36, 0, f);
+            MakePageCtrl(1, hwnd, 0, L"STATIC",
+                         T(L"각 플러그인은 별도 프로세스로 실행됩니다. 작성 방법·아이콘·프로토콜은\n"
                            L"`사용 설명서` 버튼에서 GitHub 문서로 확인할 수 있습니다.",
                            L"Each plugin runs as a separate process. See the GitHub guide via\n"
                            L"the Plugin guide button for authoring, icons, and the protocol."),
-                         SS_LEFT, 16, 464, 428, 44, 0, f);
+                         SS_LEFT, 16, 516, 428, 34, 0, f);
+            (void)editCombo;
+            (void)anchorCombo;
 
             // ---- Page 2: Update ----
             MakePageCtrl(2, hwnd, 0, L"BUTTON", T(L"업데이트", L"Update"), BS_GROUPBOX, 12, 44, 436, 156, 0, f);
@@ -2107,6 +2416,11 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 OpenPluginFolder();
             } else if (id == IDC_SET_PLUGINREFRESH) {
                 RefreshPluginList(hwnd);
+            } else if (id == IDC_SET_PLUGINEDITCOMBO && code == CBN_SELCHANGE) {
+                LoadPluginEditControls(hwnd);
+            } else if (id == IDC_SET_PLUGINANCHOR && code == CBN_SELCHANGE) {
+                bool custom = SendDlgItemMessageW(hwnd, IDC_SET_PLUGINANCHOR, CB_GETCURSEL, 0, 0) == 4;
+                EnableWindow(GetDlgItem(hwnd, IDC_SET_PLUGINX), custom);
             } else if (id == IDC_SET_PLUGINHELP) {
                 ShellExecuteW(nullptr, L"open",
                               L"https://github.com/newclear-ui/taskbar-sysmon/blob/main/docs/plugins.md", nullptr,

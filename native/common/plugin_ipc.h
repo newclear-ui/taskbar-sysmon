@@ -10,7 +10,7 @@ namespace tsmplugin {
 
 constexpr wchar_t kShmName[] = L"Local\\TaskbarSysMonPlugins_v1";
 constexpr uint32_t kMagic = 0x54535031u; // "TSP1"
-constexpr uint32_t kVersion = 1u;
+constexpr uint32_t kVersion = 2u;
 constexpr int kMaxPlugins = 8;
 constexpr int kMaxItems = 8;
 constexpr int kMaxId = 32;
@@ -35,6 +35,7 @@ struct PluginShm {
     int32_t x;                  // custom anchor offset from taskbar left (logical px)
     int32_t order;
     int32_t enabled;
+    int32_t compact; // 1 = render the plugin strip at the smaller compact size
     int32_t itemCount;
     ItemShm items[kMaxItems];
 };

@@ -52,7 +52,7 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 - **저부하** — 1초 주기 갱신, 값 변경 시에만 다시 그림
 - **로그 보기** — 설정 창에서 로그 폴더를 열고 최근 로그 파일 선택. 파일당 256KB 제한, 사용자 경로 미기록, 포터블은 실행 폴더의 `logs`에 저장
 - **자동 업데이트** — 기본 꺼짐. 켜면 GitHub 최신 릴리스를 주기적으로 확인하고 설치본을 내려받아 SHA-256 검증 후 실행 (UAC 승인 필요). 포터블은 확인만 하고 수동 설치 안내. 설정 → `업데이트` 탭에서 on/off 및 `지금 확인` (`autoUpdate`, 기본 0)
-- **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk` 플러그인 포함. 사용·작성법: [`docs/plugins.md`](docs/plugins.md)
+- **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk`·무선 마우스 배터리 플러그인 포함. 설정 → `플러그인` 탭에서 플러그인별 표시 이름·컴팩트 표시·위치(`anchor`/`x`) 변경 가능. 사용·작성법·사용자 제작 플러그인 제출: [`docs/plugins.md`](docs/plugins.md)
 - **설정 섹션** — 설정 창을 `표시` / `플러그인` / `업데이트` 탭으로 분리
 
 ### 스크린샷
@@ -257,7 +257,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
-- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
+- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, taskbar name/compact/position, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
   GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, automatic updates, shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.

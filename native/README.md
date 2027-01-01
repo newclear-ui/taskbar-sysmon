@@ -104,7 +104,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
   - 설정 창은 `표시` / `플러그인` / `업데이트` 탭으로 구성
 - **플러그인**: `%LOCALAPPDATA%\TaskbarSysMon\plugins\*.ini` 또는 `<앱>\plugins\*.ini`의 외부 상주 프로세스 플러그인.
   `anchor`(`left`/`right`/`main-left`/`main-right`/`custom`)과 `x`로 작업표시줄의 다른 위치에 배치합니다.
-  프로토콜·작성법: [`docs/plugins.md`](../docs/plugins.md). 기본 예제 `Disk` 포함 (`plugins\disk.ini`)
+  프로토콜·작성법: [`docs/plugins.md`](../docs/plugins.md). 기본 예제 `Disk`·무선 마우스 배터리 포함 (`plugins\disk.ini`, `plugins\mouse.ini`).
+  설정 → `플러그인` 탭에서 플러그인별 작업표시줄 이름·컴팩트 표시·위치(`anchor`/`x`)를 바꿀 수 있습니다.
 - **About 창**: 버전·구성 요소·라이선스·GitHub 링크(별도 창, "GitHub 열기" 버튼)
 - **종료**: 트레이 종료 시 위젯을 내리고 감시자를 종료합니다. 자동 실행을 꺼 두지 않으면 다음 로그온에 다시 시작합니다.
 

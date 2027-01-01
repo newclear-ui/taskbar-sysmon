@@ -39,5 +39,11 @@ target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 gdi32 advapi32
 add_executable(TaskbarSysMonPluginSample WIN32 plugins/sample_plugin.cpp)
 target_compile_definitions(TaskbarSysMonPluginSample PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonPluginSample PRIVATE ${COMMON_OPTS})
+
+# Example plugin executable: wireless mouse battery over HID (Attack Shark X11 / VXE R1 Pro Max).
+add_executable(TaskbarSysMonPluginMouseBattery WIN32 plugins/mouse_battery_plugin.cpp)
+target_compile_definitions(TaskbarSysMonPluginMouseBattery PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonPluginMouseBattery PRIVATE ${COMMON_OPTS})
+target_link_libraries(TaskbarSysMonPluginMouseBattery PRIVATE setupapi hid)
 target_link_options(TaskbarSysMonV2Agent PRIVATE
     "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")

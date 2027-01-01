@@ -1,8 +1,29 @@
 # Plugins / 플러그인 사용·작성 설명서
 
-Taskbar SysMon plugins are persistent external processes that publish small status items to the taskbar. Each plugin can be placed independently from the main CPU/GPU capsule (`left`, `right`, `main-left`, `main-right`, or `custom`). The bundled `TaskbarSysMonPluginSample.exe` (disk usage) is a minimal working example.
+Taskbar SysMon plugins are persistent external processes that publish small status items to the taskbar. Each plugin can be placed independently from the main CPU/GPU capsule (`left`, `right`, `main-left`, `main-right`, or `custom`). The bundled examples are `TaskbarSysMonPluginSample.exe` (disk usage) and `TaskbarSysMonPluginMouseBattery.exe` (real wireless mouse battery over HID).
 
 한국어 설명이 먼저 나오고, English guide follows below.
+
+## Examples / 예제
+
+| Example | Files | Summary |
+|---|---|---|
+| **Mouse battery (real HID example)** | [`native/plugins/mouse_battery_plugin.cpp`](../native/plugins/mouse_battery_plugin.cpp), [`native/plugins/mouse.ini`](../native/plugins/mouse.ini) | Reads real wireless mouse battery over HID: Attack Shark X11 (`X11 Mouse` receiver) and VXE Dragonfly R1 Pro Max / "잠자리 마우스" (ATK HUB receiver). Details: Korean §4-3, English §4-3. |
+| **Disk sample (minimal C++ plugin)** | [`native/plugins/sample_plugin.cpp`](../native/plugins/sample_plugin.cpp), [`native/plugins/disk.ini`](../native/plugins/disk.ini) | Reads system drive usage and emits `disk` items with `good` / `warn` / `critical` tones. Details: Korean §4-2, English §4-2. |
+| **PowerShell clock** | inline snippet | Smallest external plugin: writes one `ITEM` line every 5 seconds. Details: Korean §4-1, English §4-1. |
+
+### Community plugins / 사용자 제작 플러그인
+
+Anyone can submit a plugin they made. Two ways:
+
+- **Easy**: [Open a Plugin submission issue](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) and attach a `.zip` with the source + `plugin.ini` (or link to a public repo/gist).
+- **Pull request**: fork the repo, add `community-plugins/<plugin-id>/` with `plugin.ini`, source and `README.md`, add a row below, and open a PR. Details and checklist: [`community-plugins/README.md`](../community-plugins/README.md).
+
+누구나 만든 플러그인을 제출할 수 있습니다. 위 Issue 양식에 소스와 `plugin.ini`를 압축해 첨부하거나, `community-plugins/<plugin-id>/` 폴더를 추가하는 Pull Request를 보내면 됩니다. 자세한 내용과 체크리스트는 [`community-plugins/README.md`](../community-plugins/README.md)를 참고하세요.
+
+| Plugin | Author | Devices / purpose | Link |
+|---|---|---|---|
+| _(none yet — be the first!)_ | | | |
 
 ---
 
@@ -13,7 +34,7 @@ Taskbar SysMon plugins are persistent external processes that publish small stat
 플러그인 설정은 `.ini` 파일로 다음 폴더에서 읽습니다.
 
 - 사용자 폴더: `%LOCALAPPDATA%\TaskbarSysMon\plugins\*.ini`
-- 앱 폴더(기본 예제): `<설치 경로>\plugins\*.ini` (예: `C:\Program Files\TaskbarSysMon\plugins`)
+- 앱 폴더(번들 예제): `<설치 경로>\plugins\*.ini` (예: `C:\Program Files\TaskbarSysMon\plugins`, `disk.ini`·`mouse.ini` 포함)
 
 설정 파일 예 (`disk.ini`):
 
@@ -33,12 +54,15 @@ order=100
 |---|---|
 | `id` | 플러그인 고유 ID (최대 31자). 생략 시 파일 이름 사용 |
 | `name` | 설정 목록에 표시할 이름 (최대 47자) |
+| `devices` | (선택) 설정 목록에 함께 표시할 기기/모델 이름. 여러 개면 쉼표로 구분 (최대 80자) |
 | `enabled` | `1` 켜짐, `0` 꺼짐 (기본 1) |
 | `command` | 실행 파일 경로. 상대 경로는 `.ini` 파일이 있는 폴더 기준이며 환경 변수(`%...%`) 확장 지원 |
 | `args` | 실행 인자 (선택) |
 | `anchor` | 배치 위치: `left`, `right`, `main-left`, `main-right`, `custom` (기본 `main-right`) |
 | `x` | `anchor=custom`일 때 작업표시줄 왼쪽 끝에서의 오프셋(논리 px, DPI 배율 적용) |
 | `order` | 같은 위치에서 정렬 순서 (작은 값이 먼저) |
+
+배치(`anchor`, `x`)와 작업표시줄 표시 이름·컴팩트 표시는 설정 → **플러그인** 탭에서도 플러그인별로 바꿀 수 있습니다. 설정에서 저장한 값은 레지스트리 오버라이드로 저장되어 `.ini` 값보다 우선합니다.
 
 ### 2. 배치 위치 (`anchor`)
 
@@ -117,7 +141,46 @@ order=110
 
 실제 예제는 [`native/plugins/sample_plugin.cpp`](../native/plugins/sample_plugin.cpp)에 있습니다. `GetDiskFreeSpaceExW`로 시스템 드라이브 사용률을 읽어 `disk` 아이콘과 `good/warn/critical` 톤으로 출력합니다. 빌드하면 `TaskbarSysMonPluginSample.exe`가 생성되고, 함께 배포되는 `disk.ini`가 `main-right`에 배치합니다.
 
-#### 예 3: 기기 배터리 플러그인 (응용)
+#### 예 3: 무선 마우스 배터리 플러그인 (실제 HID 예제)
+
+실제 동작하는 HID 배터리 예제는 [`native/plugins/mouse_battery_plugin.cpp`](../native/plugins/mouse_battery_plugin.cpp)이며, 빌드하면 `TaskbarSysMonPluginMouseBattery.exe`가 됩니다. 함께 배포되는 `mouse.ini`는 작업표시줄 오른쪽 슬롯(앱 아이콘과 트레이 사이)에 배치합니다.
+
+```ini
+[plugin]
+id=mouse
+name=Mouse battery
+devices=Attack Shark X11, VXE R1 Pro Max
+enabled=1
+command=TaskbarSysMonPluginMouseBattery.exe
+args=
+anchor=right
+x=0
+order=90
+```
+
+지원 기기:
+
+| 기기 | 관리 프로그램 | HID 식별 | 읽기 방식 |
+|---|---|---|---|
+| Attack Shark X11 (`X11 Mouse`) | X11 Mouse | `VID_1D57` / `PID_FA60`, 컬렉션 `MI_02 Col03` (Usage Page `0x0A`) | 5바이트 입력 보고서 `03 55 40 <충전> <배터리 %>`를 계속 수신 |
+| VXE Dragonfly R1 Pro Max ("잠자리 마우스") | ATK HUB | `VID_3554` / `PID_F58A`, 컬렉션 `MI_01 Col05` (`0xFF02` / usage 2) | Report ID `0x08` COMPX 명령 `0x03`(온라인) → `0x01`(세션) → `0x04`(배터리) 질의 |
+
+출력 예:
+
+```text
+ITEM|mouse|good|Attack Shark X11|100%
+ITEM|mouse|good|VXE R1 Pro Max|95%
+END
+```
+
+- 배터리 잔량은 `good`(50% 이상 또는 충전 중) / `warn`(25% 이상) / `high`(10% 이상) / `critical`(10% 미만) 톤으로 표시합니다.
+- X11 마우스는 `X11 Mouse` 프로그램을 실행하지 않아도 리시버가 주기적으로 배터리 보고서를 보내므로 읽을 수 있습니다.
+- VXE 마우스는 20초마다 읽기 전용 명령만 보내며, ATK HUB가 실행 중이어도 동작합니다. 다만 ATK HUB와 HID 입력 보고서를 공유하므로 응답이 늦어질 수 있어 재시도합니다. 마우스가 절전/오프라인이거나 응답이 없으면 마지막으로 읽은 값을 유지하고 0%로 표시하지 않습니다.
+- 기기를 찾지 못하면 해당 항목은 출력하지 않으며, 두 기기가 모두 없으면 빈 블록(`END`)만 출력해 작업표시줄에 아무것도 표시하지 않습니다.
+- 소스의 HID 질의는 모두 읽기 전용(온라인 확인·세션 읽기·배터리 조회)이며 설정 변경·펌웨어·페어링 명령은 보내지 않습니다.
+- 작업표시줄에 짧게 표시하려면 설정 → 플러그인 탭의 **작업표시줄 표시 설정**에서 `Mouse battery`를 고른 뒤, 예를 들어 작업표시줄 이름을 `X11, VXE R1`로 입력하고 **작게 표시 (컴팩트)** 를 켜면 됩니다.
+
+#### 예 4: 다른 기기 배터리 플러그인으로 확장 (응용)
 
 블루투스/USB 기기의 배터리 잔량을 읽는 프로그램을 만든다면 프로토콜 출력만 다음과 같이 하면 됩니다.
 
@@ -128,13 +191,18 @@ ITEM|mouse|good|DAREU A950 Air|75%
 END
 ```
 
-그리고 `anchor=custom`, `x=120` 정도로 두면 메인 CPU/GPU 위젯과 떨어진 왼쪽 영역에 기기 상태를 배치할 수 있습니다.
+`anchor=custom`, `x=120` 정도로 두거나 설정 → 플러그인 탭에서 위치를 `직접 지정 (x)`로 고르면 메인 CPU/GPU 위젯과 떨어진 곳에 기기 상태를 배치할 수 있습니다. `mouse_battery_plugin.cpp`의 HID 열거·오버랩 입출력 코드를 기기 프로토콜에 맞게 바꿔 쓰면 됩니다.
 
 ### 5. 설정 → 플러그인 탭
 
 - **감지된 플러그인**: 현재 `.ini` 설정을 읽어 이름·ID·배치 위치를 체크박스 목록으로 표시합니다.
   - 체크하면 켜짐, 체크를 끄면 꺼짐이며 약 2초 내에 적용됩니다.
   - 켜기/끄기 설정은 `HKCU\Software\TaskbarSysMon\Plugins`에 플러그인 ID별 값으로 저장되어 `.ini`의 `enabled`보다 우선합니다. (앱 폴더에 설치된 기본 플러그인도 설정에서 끌 수 있습니다.)
+- **작업표시줄 표시 설정**: `편집할 플러그인`에서 플러그인을 고른 뒤 아래 값을 바꾸고 `적용` 또는 `확인`을 누릅니다. 변경은 약 2초 내에 작업표시줄에 반영됩니다.
+  - **작게 표시 (컴팩트)**: 플러그인 스트립의 높이·아이콘·글자를 작게 표시합니다. (`HKCU\Software\TaskbarSysMon\PluginCompact`)
+  - **위치**: `왼쪽 (날씨 옆)`, `오른쪽 (트레이 옆)`, `메인 왼쪽`, `메인 오른쪽`, `직접 지정 (x)` 중에서 선택합니다. (`HKCU\Software\TaskbarSysMon\PluginAnchor`)
+  - **X(px)**: 위치가 `직접 지정 (x)`일 때 작업표시줄 왼쪽 끝에서의 오프셋(논리 px)입니다. 다른 위치에서는 비활성화됩니다. (`HKCU\Software\TaskbarSysMon\PluginX`)
+  - **작업표시줄 이름**: 플러그인이 내보내는 `ITEM`의 `label`을 대신합니다. 비우면 플러그인이 보낸 원래 이름을 사용합니다. 항목이 여러 개면 쉼표로 구분해 순서대로 지정합니다. (예: `X11, VXE R1`) (`HKCU\Software\TaskbarSysMon\PluginNames`)
 - **플러그인 폴더 열기**: `%LOCALAPPDATA%\TaskbarSysMon\plugins` 폴더를 엽니다. 여기에 `.ini`와 실행 파일을 넣으면 2초 내에 자동으로 감지됩니다.
 - **새로고침**: 목록을 다시 읽습니다.
 - **사용 설명서**: 이 문서를 GitHub에서 엽니다.
@@ -155,7 +223,7 @@ END
 Plugin definitions are `.ini` files loaded from:
 
 - User folder: `%LOCALAPPDATA%\TaskbarSysMon\plugins\*.ini`
-- App folder (bundled sample): `<install dir>\plugins\*.ini` (e.g. `C:\Program Files\TaskbarSysMon\plugins`)
+- App folder (bundled examples): `<install dir>\plugins\*.ini` (e.g. `C:\Program Files\TaskbarSysMon\plugins`, includes `disk.ini` and `mouse.ini`)
 
 Example (`disk.ini`):
 
@@ -175,12 +243,15 @@ order=100
 |---|---|
 | `id` | Unique plugin ID (max 31 chars). Defaults to the file name |
 | `name` | Display name in the Settings plugin list (max 47 chars) |
+| `devices` | (optional) Device/model names shown next to the plugin in the Settings list; comma-separated (max 80 chars) |
 | `enabled` | `1` on, `0` off (default 1) |
 | `command` | Executable path. Relative paths resolve from the `.ini` folder; `%ENV%` variables are expanded |
 | `args` | Optional command-line arguments |
 | `anchor` | Placement: `left`, `right`, `main-left`, `main-right`, `custom` (default `main-right`) |
 | `x` | For `anchor=custom`: offset from the taskbar left in logical px (scaled by DPI) |
 | `order` | Sort order within the same anchor (smaller first) |
+
+Placement (`anchor`, `x`), the taskbar display name and compact size can also be changed per plugin in Settings → **Plugins**. Those settings are stored as registry overrides and take precedence over the `.ini` values.
 
 ### 2. Placement (`anchor`)
 
@@ -259,7 +330,46 @@ order=110
 
 The real example lives in [`native/plugins/sample_plugin.cpp`](../native/plugins/sample_plugin.cpp). It reads the system drive usage with `GetDiskFreeSpaceExW`, emits the `disk` icon with `good/warn/critical` tones, and is built as `TaskbarSysMonPluginSample.exe`. The bundled `disk.ini` places it at `main-right`.
 
-#### Example 3: Device battery plugin (concept)
+#### Example 3: Wireless mouse battery plugin (real HID example)
+
+The real HID battery example lives in [`native/plugins/mouse_battery_plugin.cpp`](../native/plugins/mouse_battery_plugin.cpp) and builds as `TaskbarSysMonPluginMouseBattery.exe`. The bundled `mouse.ini` places it in the right taskbar slot (between app icons and the tray):
+
+```ini
+[plugin]
+id=mouse
+name=Mouse battery
+devices=Attack Shark X11, VXE R1 Pro Max
+enabled=1
+command=TaskbarSysMonPluginMouseBattery.exe
+args=
+anchor=right
+x=0
+order=90
+```
+
+Supported devices:
+
+| Device | Management app | HID identity | How it is read |
+|---|---|---|---|
+| Attack Shark X11 (`X11 Mouse`) | X11 Mouse | `VID_1D57` / `PID_FA60`, `MI_02 Col03` collection (Usage Page `0x0A`) | Continuously listens to the 5-byte input report `03 55 40 <charging> <battery %>` |
+| VXE Dragonfly R1 Pro Max ("dragonfly mouse" / 잠자리 마우스) | ATK HUB | `VID_3554` / `PID_F58A`, `MI_01 Col05` collection (`0xFF02` / usage 2) | Report ID `0x08` COMPX queries: `0x03` online → `0x01` session read → `0x04` battery level |
+
+Output example:
+
+```text
+ITEM|mouse|good|Attack Shark X11|100%
+ITEM|mouse|good|VXE R1 Pro Max|95%
+END
+```
+
+- Tones: `good` (>=50% or charging), `warn` (>=25%), `high` (>=10%), `critical` (<10%).
+- The X11 mouse receiver sends its battery report periodically even when the X11 Mouse app is not running, so the plugin can read it directly.
+- The VXE mouse is polled every 20 seconds with read-only commands. It works while ATK HUB is running, but ATK HUB shares the same HID input reports; the plugin retries when a response is late. If the mouse is asleep/offline or does not answer, the last known reading is kept instead of showing 0%.
+- If a device is not found, its item is omitted. If neither device is found, the plugin emits an empty block (`END`) so nothing is shown on the taskbar.
+- All HID queries are read-only (online check, session read, battery query). The plugin never sends configuration, firmware, pairing or reset commands.
+- To make the taskbar label shorter, open Settings → Plugins → **Taskbar display**, select `Mouse battery`, enter e.g. `X11, VXE R1` as the taskbar name, and enable **Compact size**.
+
+#### Example 4: Extending to other device battery plugins (concept)
 
 A plugin that reads battery levels for Bluetooth/USB devices only needs to output:
 
@@ -270,13 +380,18 @@ ITEM|mouse|good|DAREU A950 Air|75%
 END
 ```
 
-Use `anchor=custom` and `x=120` (or similar) to place it in a separate taskbar area away from the main CPU/GPU widget.
+Use `anchor=custom` and `x=120` (or choose `Custom (x)` in Settings → Plugins) to place it in a separate taskbar area away from the main CPU/GPU widget. The HID enumeration and overlapped I/O helpers in `mouse_battery_plugin.cpp` can be reused for other device protocols.
 
 ### 5. Settings → Plugins tab
 
 - **Detected plugins**: checkable list of discovered `.ini` configs with name/ID/placement.
   - Checked = on, unchecked = off; changes apply within ~2 seconds.
   - The on/off choice is stored per plugin ID under `HKCU\Software\TaskbarSysMon\Plugins` and overrides `enabled` in the `.ini` (so bundled plugins in the app folder can be disabled too).
+- **Taskbar display**: choose a plugin in `Plugin`, edit the values below, then click `Apply` or `OK`. Changes appear on the taskbar within ~2 seconds.
+  - **Compact size**: draws the plugin strip with a smaller height, icon and text. (`HKCU\Software\TaskbarSysMon\PluginCompact`)
+  - **Position**: choose `Left (weather side)`, `Right (tray side)`, `Main left`, `Main right`, or `Custom (x)`. (`HKCU\Software\TaskbarSysMon\PluginAnchor`)
+  - **X(px)**: offset from the taskbar left edge in logical px when Position is `Custom (x)`; disabled for the other positions. (`HKCU\Software\TaskbarSysMon\PluginX`)
+  - **Taskbar name**: replaces the `label` of items emitted by the plugin. Leave empty to use the plugin's own labels. For multiple items, separate names with commas in item order, e.g. `X11, VXE R1`. (`HKCU\Software\TaskbarSysMon\PluginNames`)
 - **Open plugins folder**: opens `%LOCALAPPDATA%\TaskbarSysMon\plugins`. New `.ini` files are detected within ~2 seconds.
 - **Refresh**: reloads the list.
 - **Plugin guide**: opens this document on GitHub.

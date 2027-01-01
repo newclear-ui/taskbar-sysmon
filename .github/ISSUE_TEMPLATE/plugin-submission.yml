@@ -1,0 +1,97 @@
+name: Plugin submission
+description: Share a Taskbar SysMon plugin you made (source + config). Anyone can submit.
+title: "[Plugin] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing a plugin! You can submit by attaching a `.zip` here, or by opening a pull request that adds a folder under `community-plugins/`.
+        Please read `community-plugins/README.md` and `docs/plugins.md` first.
+
+        Accepted plugins are added to the Community plugins table in `docs/plugins.md` (or to `community-plugins/<id>/`). Please submit source code and `.ini` config; do not submit unsigned prebuilt binaries.
+  - type: input
+    id: plugin-name
+    attributes:
+      label: Plugin name
+      placeholder: e.g. Weather strip
+    validations:
+      required: true
+  - type: input
+    id: plugin-id
+    attributes:
+      label: Plugin ID
+      description: The id used in plugin.ini (lowercase letters, digits, - or _ preferred).
+      placeholder: e.g. weather
+    validations:
+      required: true
+  - type: input
+    id: author
+    attributes:
+      label: Author / GitHub username
+      placeholder: e.g. @your-name
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Devices or purpose
+      description: Model names or the kind of status this plugin shows.
+      placeholder: e.g. Attack Shark X11, VXE R1 Pro Max / CPU clock
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options:
+        - PowerShell script
+        - C++ / Win32 executable
+        - Python / Node.js script
+        - Other (please describe)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What does it show and how does it read the data?
+      description: Explain what it reads, which app/device it needs, polling interval, and any known limitations.
+    validations:
+      required: true
+  - type: textarea
+    id: preview
+    attributes:
+      label: Taskbar example
+      description: Paste example ITEM lines or a screenshot.
+      placeholder: |
+        ITEM|headset|warn|QCY H3 Pro|40%
+        ITEM|mouse|good|X11|100%
+        END
+  - type: textarea
+    id: files
+    attributes:
+      label: Plugin files
+      description: Drag and drop a .zip containing the source and plugin.ini here, or link to a public repository / gist / release. Source and config are preferred over binaries.
+      placeholder: Drag a .zip here, or paste a link.
+    validations:
+      required: true
+  - type: input
+    id: placement
+    attributes:
+      label: Recommended placement
+      description: anchor and x from plugin.ini, e.g. right, main-right, custom x=120.
+      placeholder: e.g. right
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: It runs with normal user privileges (no admin rights, no service/driver install, no system settings changes).
+          required: true
+        - label: It does not delete files or modify other apps' data, and it sends no telemetry or network data unless clearly described above.
+          required: true
+        - label: It stays alive as a persistent process, exits on QUIT/EOF where possible, and shows no visible console window.
+          required: true
+        - label: It follows the plugin protocol (UTF-8 ITEM|... lines followed by END, no '|' inside fields, max 8 items).
+          required: true
+        - label: I included source code and plugin.ini, and I agree that accepted files may be distributed under this repository's MIT license with credit to me.
+          required: true
