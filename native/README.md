@@ -99,6 +99,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
       Microsoft 기호 서버에서 `Taskbar.pdb`를 내려받아 `%LOCALAPPDATA%\TaskbarSysMon\symbols`에 캐시합니다.
       기호를 준비하지 못하면 여백 조정 없이 기존 방식(공간 충분 시 오른쪽, 부족 시 왼쪽 폴백)으로 동작합니다.
   - Windows 시작 시 자동 실행 (`HKCU\...\Run` 값 `TaskbarSysMonV2Agent`)
+  - 자동 업데이트 (`autoUpdate`, 기본 0/꺼짐): GitHub 최신 릴리스 확인 → 설치본 다운로드 → SHA-256 검증 → 실행 (UAC 승인 필요; 포터블은 확인만)
+  - 플러그인 탭: 감지된 플러그인 목록, 플러그인 폴더 열기, 새로고침, 사용 설명서 링크
+  - 설정 창은 `표시` / `플러그인` / `업데이트` 탭으로 구성
+- **플러그인**: `%LOCALAPPDATA%\TaskbarSysMon\plugins\*.ini` 또는 `<앱>\plugins\*.ini`의 외부 상주 프로세스 플러그인.
+  `anchor`(`left`/`right`/`main-left`/`main-right`/`custom`)과 `x`로 작업표시줄의 다른 위치에 배치합니다.
+  프로토콜·작성법: [`docs/plugins.md`](../docs/plugins.md). 기본 예제 `Disk` 포함 (`plugins\disk.ini`)
 - **About 창**: 버전·구성 요소·라이선스·GitHub 링크(별도 창, "GitHub 열기" 버튼)
 - **종료**: 트레이 종료 시 위젯을 내리고 감시자를 종료합니다. 자동 실행을 꺼 두지 않으면 다음 로그온에 다시 시작합니다.
 
@@ -117,6 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 .\native\set-settings.ps1 -FanPercent 1        # 팬 속도 %로 표시 (0/1)
 .\native\set-settings.ps1 -MemPercent 1        # 메모리 사용량 %로 표시 (0/1)
 .\native\set-settings.ps1 -MetricIcons 0        # 팬·메모리 미니 아이콘 표시 on/off (0/1)
+.\native\set-settings.ps1 -AutoUpdate 0        # 자동 업데이트 on/off (0/1)
 .\native\set-settings.ps1 -ItemOrder 'fan,clock,power,temp,load'
 .\native\set-settings.ps1 -MinVisible 2 -RotateSeconds 2
 .\native\set-settings.ps1 -GpuIndex 0
@@ -125,7 +132,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\native\restore-v1.ps1
 
 기본값: `placement=left`, `lines=2`, 모든 항목 표시, `itemOrder=temp,load,clock,power,fan,mem`,
 `showMem=1`, `fanPercent=0`, `memPercent=0`, `metricIcons=1`, `showGpu=1`, `minVisible=2`, `rotateSeconds=2`, `gpuIndex=0`,
-`shiftTaskbarLeft=1`.
+`shiftTaskbarLeft=1`, `autoUpdate=0`.
 
 ## 로그
 

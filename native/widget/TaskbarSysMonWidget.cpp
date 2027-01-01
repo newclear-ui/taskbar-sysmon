@@ -1,4 +1,4 @@
-// Taskbar SysMon v2 — TaskbarSysMonV2Widget.dll
+﻿// Taskbar SysMon v2 — TaskbarSysMonV2Widget.dll
 //
 // Native port of the Windhawk mod `windhawk/taskbar-sysmon.wh.cpp` (v1). It is
 // loaded by TaskbarSysMonV2Bootstrap.dll inside the shell's explorer.exe process
@@ -30,6 +30,7 @@
 #include "TaskbarXaml.h"
 #include "GpuVendorBackends.h"
 #include "../common/log_util.h"
+#include "../common/plugin_ipc.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2462,6 +2463,478 @@ HINSTANCE GetCurrentModuleHandle() {
     return hInst;
 }
 
+// ============================================================================
+// Plugin strip renderer + per-plugin taskbar windows
+// ============================================================================
+const wchar_t* kPluginWndClass = L"TaskbarSysMonPluginWndV2";
+HWND CreateBandedWidgetWindow(DWORD exStyle, LPCWSTR className, DWORD style, HINSTANCE hInstance);
+
+struct PluginDisplayItem {
+    std::wstring icon, tone, label, value;
+};
+struct PluginDisplay {
+    std::wstring id, anchor;
+    int x = 0;
+    int order = 100;
+    std::vector<PluginDisplayItem> items;
+};
+
+Rgb PluginToneRgb(const std::wstring& tone, const Palette& pal) {
+    if (tone == L"good") return pal.mint;
+    if (tone == L"warn") return pal.amber;
+    if (tone == L"high") return pal.orange;
+    if (tone == L"critical") return pal.red;
+    return pal.neutral;
+}
+
+void DrawPluginIcon(Graphics& g, const std::wstring& icon, float x, float y, float size, const Color& col) {
+    float u = size / 16.0f;
+    Pen pen(col, 1.45f * u);
+    pen.SetLineCap(LineCapRound, LineCapRound, DashCapRound);
+    pen.SetLineJoin(LineJoinRound);
+    SolidBrush br(col);
+    if (icon == L"headset") {
+        g.DrawArc(&pen, x + 2.2f * u, y + 1.8f * u, 11.6f * u, 10.6f * u, 180.0f, 180.0f);
+        GraphicsPath l, r;
+        AddRoundRect(l, x + 1.4f * u, y + 7.2f * u, 3.1f * u, 5.6f * u, 1.3f * u);
+        AddRoundRect(r, x + 11.5f * u, y + 7.2f * u, 3.1f * u, 5.6f * u, 1.3f * u);
+        g.FillPath(&br, &l);
+        g.FillPath(&br, &r);
+    } else if (icon == L"keyboard") {
+        GraphicsPath body;
+        AddRoundRect(body, x + 1.2f * u, y + 3.6f * u, 13.6f * u, 8.8f * u, 1.6f * u);
+        g.DrawPath(&pen, &body);
+        for (int r = 0; r < 2; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                float kx = x + (3.0f + c * 2.6f) * u;
+                float ky = y + (5.6f + r * 2.5f) * u;
+                g.FillEllipse(&br, kx, ky, 1.25f * u, 1.25f * u);
+            }
+        }
+    } else if (icon == L"mouse") {
+        GraphicsPath body;
+        AddRoundRect(body, x + 4.2f * u, y + 1.4f * u, 7.6f * u, 13.2f * u, 3.6f * u);
+        g.DrawPath(&pen, &body);
+        g.DrawLine(&pen, x + 8.0f * u, y + 1.8f * u, x + 8.0f * u, y + 6.4f * u);
+        g.DrawLine(&pen, x + 4.4f * u, y + 6.4f * u, x + 11.6f * u, y + 6.4f * u);
+    } else if (icon == L"disk") {
+        GraphicsPath body;
+        AddRoundRect(body, x + 1.4f * u, y + 3.2f * u, 13.2f * u, 9.6f * u, 2.0f * u);
+        g.DrawPath(&pen, &body);
+        g.FillEllipse(&br, x + 9.8f * u, y + 6.8f * u, 2.2f * u, 2.2f * u);
+        g.DrawLine(&pen, x + 3.6f * u, y + 9.4f * u, x + 7.6f * u, y + 9.4f * u);
+    } else if (icon == L"battery") {
+        GraphicsPath body;
+        AddRoundRect(body, x + 1.6f * u, y + 4.0f * u, 11.2f * u, 8.0f * u, 1.6f * u);
+        g.DrawPath(&pen, &body);
+        g.FillRectangle(&br, x + 13.2f * u, y + 6.4f * u, 1.8f * u, 3.2f * u);
+        g.FillRectangle(&br, x + 3.4f * u, y + 5.8f * u, 6.4f * u, 4.4f * u);
+    } else if (icon == L"gamepad") {
+        GraphicsPath body;
+        AddRoundRect(body, x + 1.0f * u, y + 4.6f * u, 14.0f * u, 7.6f * u, 3.2f * u);
+        g.DrawPath(&pen, &body);
+        g.DrawLine(&pen, x + 4.8f * u, y + 8.4f * u, x + 7.2f * u, y + 8.4f * u);
+        g.DrawLine(&pen, x + 6.0f * u, y + 7.2f * u, x + 6.0f * u, y + 9.6f * u);
+        g.FillEllipse(&br, x + 10.2f * u, y + 7.6f * u, 1.4f * u, 1.4f * u);
+        g.FillEllipse(&br, x + 11.8f * u, y + 8.8f * u, 1.4f * u, 1.4f * u);
+    } else if (icon == L"none" || icon.empty()) {
+        // no icon
+    } else {
+        g.FillEllipse(&br, x + 4.8f * u, y + 4.8f * u, 6.4f * u, 6.4f * u);
+    }
+}
+
+class PluginStripRenderer {
+public:
+    PluginStripRenderer() {}
+    ~PluginStripRenderer() { Destroy(); }
+
+    void Measure(const PluginDisplay& d, double scale, int* pw, int* ph) {
+        Prepare(d, scale);
+        if (pw) *pw = layout_.pw;
+        if (ph) *ph = layout_.ph;
+    }
+
+    bool Present(HWND hwnd, const PluginDisplay& d, double scale, int x, int y) {
+        Prepare(d, scale);
+        const int pw = layout_.pw, ph = layout_.ph;
+        if (pw <= 0 || ph <= 0) return false;
+        bool need = (sig_ != drawnSig_) || !bmp_ || surfW_ != pw || surfH_ != ph;
+        if (need) {
+            if (!EnsureSurface(pw, ph)) return false;
+            Draw(d);
+            drawnSig_ = sig_;
+        }
+        if (!need && presented_ && lastX_ == x && lastY_ == y) return true;
+        if (!memDC_) return false;
+        POINT ptDst{x, y};
+        SIZE sz{pw, ph};
+        POINT ptSrc{0, 0};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        BOOL ok = UpdateLayeredWindow(hwnd, nullptr, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+        if (ok) {
+            presented_ = true;
+            lastX_ = x;
+            lastY_ = y;
+        }
+        return ok != FALSE;
+    }
+
+    int Width() const { return layout_.pw; }
+    int Height() const { return layout_.ph; }
+
+    void Destroy() {
+        delete bmp_;
+        bmp_ = nullptr;
+        if (memDC_ && hOld_) { SelectObject(memDC_, hOld_); hOld_ = nullptr; }
+        if (hDib_) { DeleteObject(hDib_); hDib_ = nullptr; }
+        if (memDC_) { DeleteDC(memDC_); memDC_ = nullptr; }
+        surfW_ = surfH_ = 0;
+        presented_ = false;
+        drawnSig_.clear();
+        lastX_ = lastY_ = INT_MIN;
+    }
+
+private:
+    struct ItemLayout {
+        float x = 0.0f;
+        float labelX = 0.0f;
+        float valueX = 0.0f;
+        bool hasIcon = false;
+    };
+    struct Layout {
+        int pw = 0, ph = 0;
+        int logicalW = 0;
+        int logicalH = 30;
+        std::vector<ItemLayout> items;
+    };
+    static constexpr float kH = 30.0f;
+    static constexpr float kPadL = 5.0f;
+    static constexpr float kPadR = 5.0f;
+    static constexpr float kIcon = 13.5f;
+    static constexpr float kIconGap = 4.0f;
+    static constexpr float kTextGap = 4.0f;
+    static constexpr float kItemGap = 14.0f;
+    static constexpr float kLabelSize = 11.5f;
+    static constexpr float kValueSize = 12.5f;
+
+    HDC memDC_ = nullptr;
+    HBITMAP hDib_ = nullptr;
+    HGDIOBJ hOld_ = nullptr;
+    Bitmap* bmp_ = nullptr;
+    int surfW_ = 0, surfH_ = 0;
+    int lastX_ = INT_MIN, lastY_ = INT_MIN;
+    bool presented_ = false;
+    std::wstring drawnSig_;
+    std::wstring sig_;
+    Layout layout_;
+
+    bool EnsureSurface(int w, int h) {
+        if (bmp_ && surfW_ == w && surfH_ == h) return true;
+        Destroy();
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        HDC screen = GetDC(nullptr);
+        memDC_ = CreateCompatibleDC(screen);
+        ReleaseDC(nullptr, screen);
+        if (!memDC_) return false;
+        void* bits = nullptr;
+        hDib_ = CreateDIBSection(memDC_, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!hDib_ || !bits) { Destroy(); return false; }
+        hOld_ = SelectObject(memDC_, hDib_);
+        bmp_ = new Bitmap(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+        if (!bmp_ || bmp_->GetLastStatus() != Ok) { Destroy(); return false; }
+        surfW_ = w;
+        surfH_ = h;
+        presented_ = false;
+        return true;
+    }
+
+    void Prepare(const PluginDisplay& d, double scale) {
+        double s = scale > 0.25 ? scale : 1.0;
+        Layout lo;
+        int count = static_cast<int>(d.items.size());
+        float x = kPadL;
+        if (count > 0) {
+            Bitmap scratch(1, 1, PixelFormat32bppPARGB);
+            Graphics g(&scratch);
+            g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+            FontFamily fam(L"Segoe UI");
+            Font fLabel(&fam, kLabelSize * static_cast<float>(s), FontStyleBold, UnitPixel);
+            Font fValue(&fam, kValueSize * static_cast<float>(s), FontStyleBold, UnitPixel);
+            for (int i = 0; i < count; ++i) {
+                const auto& it = d.items[static_cast<size_t>(i)];
+                ItemLayout il;
+                il.x = x;
+                if (!it.icon.empty() && it.icon != L"none") {
+                    il.hasIcon = true;
+                    x += kIcon * static_cast<float>(s) + kIconGap * static_cast<float>(s);
+                }
+                il.labelX = x;
+                if (!it.label.empty()) {
+                    x += MeasureW(g, it.label, fLabel) + kTextGap * static_cast<float>(s);
+                }
+                il.valueX = x;
+                if (!it.value.empty()) x += MeasureW(g, it.value, fValue);
+                lo.items.push_back(il);
+                if (i + 1 < count) x += kItemGap * static_cast<float>(s);
+            }
+        }
+        x += kPadR;
+        lo.logicalW = static_cast<int>(std::lround(x / s));
+        lo.pw = static_cast<int>(std::ceil(x));
+        lo.ph = static_cast<int>(std::lround(kH * static_cast<float>(s)));
+        layout_ = lo;
+
+        std::wstring sg = d.id;
+        sg += L"#";
+        sg += d.anchor;
+        sg += L"@";
+        sg += std::to_wstring(static_cast<int>(std::lround(s * 1000.0)));
+        for (const auto& it : d.items) {
+            sg += L"|";
+            sg += it.icon; sg += L"^"; sg += it.tone; sg += L"^"; sg += it.label; sg += L"^"; sg += it.value;
+        }
+        sig_ = sg;
+    }
+
+    void Draw(const PluginDisplay& d) {
+        if (!bmp_) return;
+        Graphics g(bmp_);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(0, 0, 0, 0));
+        double s = d.items.empty() ? 1.0 : static_cast<double>(layout_.pw) / std::max(1, layout_.logicalW);
+        // Re-derive scale from height for consistent text/icon sizes.
+        s = static_cast<double>(layout_.ph) / static_cast<double>(kH);
+        const Palette& pal = g_pluginLightTheme ? kPaletteLight : kPaletteDark;
+        FontFamily fam(L"Segoe UI");
+        Font fLabel(&fam, kLabelSize * static_cast<float>(s), FontStyleBold, UnitPixel);
+        Font fValue(&fam, kValueSize * static_cast<float>(s), FontStyleBold, UnitPixel);
+        float centerY = (kH * 0.5f) * static_cast<float>(s);
+        float baseline = centerY + 4.2f * static_cast<float>(s);
+        float iconSize = kIcon * static_cast<float>(s);
+        for (size_t i = 0; i < d.items.size() && i < layout_.items.size(); ++i) {
+            const auto& it = d.items[i];
+            const auto& il = layout_.items[i];
+            Rgb rgb = PluginToneRgb(it.tone, pal);
+            Color toneCol = MakeColor(rgb);
+            if (il.hasIcon) {
+                DrawPluginIcon(g, it.icon, il.x, centerY - iconSize / 2.0f, iconSize, toneCol);
+            }
+            DrawTextBaseline(g, it.label, fLabel, MakeColor(pal.label), il.labelX, baseline);
+            DrawTextBaseline(g, it.value, fValue, toneCol, il.valueX, baseline);
+        }
+    }
+public:
+    static bool g_pluginLightTheme;
+};
+bool PluginStripRenderer::g_pluginLightTheme = false;
+
+struct PluginWindowState {
+    HWND hwnd = nullptr;
+    std::unique_ptr<PluginStripRenderer> renderer;
+};
+std::map<std::wstring, PluginWindowState> g_pluginWindows;
+
+LRESULT CALLBACK PluginWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            ValidateRect(hwnd, nullptr);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+void HideAllPluginWindows() {
+    for (auto& kv : g_pluginWindows) {
+        if (kv.second.hwnd && IsWindow(kv.second.hwnd) && IsWindowVisible(kv.second.hwnd)) {
+            ShowWindow(kv.second.hwnd, SW_HIDE);
+        }
+    }
+}
+
+void DestroyAllPluginWindows() {
+    for (auto& kv : g_pluginWindows) {
+        if (kv.second.hwnd && IsWindow(kv.second.hwnd)) DestroyWindow(kv.second.hwnd);
+        if (kv.second.renderer) kv.second.renderer->Destroy();
+    }
+    g_pluginWindows.clear();
+}
+
+bool ReadPluginDisplays(std::vector<PluginDisplay>& out) {
+    out.clear();
+    HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, tsmplugin::kShmName);
+    if (!h) return false;
+    const tsmplugin::StateShm* view = static_cast<const tsmplugin::StateShm*>(
+        MapViewOfFile(h, FILE_MAP_READ, 0, 0, sizeof(tsmplugin::StateShm)));
+    if (!view) {
+        CloseHandle(h);
+        return false;
+    }
+    tsmplugin::StateShm copy{};
+    bool ok = false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        LONG s1 = view->seq;
+        if (s1 & 1) continue;
+        memcpy(&copy, view, sizeof(copy));
+        MemoryBarrier();
+        LONG s2 = view->seq;
+        if (s1 == s2) { ok = true; break; }
+    }
+    UnmapViewOfFile(view);
+    CloseHandle(h);
+    if (!ok || copy.magic != tsmplugin::kMagic || copy.version != tsmplugin::kVersion) return false;
+    if (copy.updatedTickMs == 0 || GetTickCount64() > copy.updatedTickMs + 5000) return false;
+    uint32_t n = std::min<uint32_t>(copy.count, tsmplugin::kMaxPlugins);
+    for (uint32_t i = 0; i < n; ++i) {
+        const auto& p = copy.plugins[i];
+        if (!p.enabled || p.itemCount <= 0) continue;
+        PluginDisplay d;
+        d.id = p.id;
+        d.anchor = p.anchor;
+        d.x = p.x;
+        d.order = p.order;
+        int items = std::min<int>(p.itemCount, tsmplugin::kMaxItems);
+        for (int j = 0; j < items; ++j) {
+            PluginDisplayItem it;
+            it.icon = p.items[j].icon;
+            it.tone = p.items[j].tone;
+            it.label = p.items[j].label;
+            it.value = p.items[j].value;
+            d.items.push_back(it);
+        }
+        if (!d.items.empty()) out.push_back(d);
+    }
+    std::sort(out.begin(), out.end(), [](const PluginDisplay& a, const PluginDisplay& b) {
+        if (a.order != b.order) return a.order < b.order;
+        return a.id < b.id;
+    });
+    return !out.empty();
+}
+
+struct PluginRect { int l, t, r, b; };
+bool RectOverlap(const PluginRect& a, const PluginRect& b) {
+    return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+}
+
+void TickPlugins(const TaskbarAnchor& anchor, int mainX, int mainY, int mainW, int mainH, bool mainVisible) {
+    std::vector<PluginDisplay> list;
+    if (!ReadPluginDisplays(list)) {
+        HideAllPluginWindows();
+        return;
+    }
+    const double dpiScale = anchor.dpiScale > 0.25 ? anchor.dpiScale : 1.0;
+    const int gap = std::max(4, static_cast<int>(std::lround(8.0 * dpiScale)));
+    const int edge = std::max(4, static_cast<int>(std::lround(6.0 * dpiScale)));
+    HWND hInstOwner = FindWindowW(L"Shell_TrayWnd", nullptr);
+
+    // Drop windows for plugins that disappeared.
+    for (auto it = g_pluginWindows.begin(); it != g_pluginWindows.end();) {
+        bool present = false;
+        for (const auto& d : list) if (d.id == it->first) { present = true; break; }
+        if (!present) {
+            if (it->second.hwnd && IsWindow(it->second.hwnd)) DestroyWindow(it->second.hwnd);
+            if (it->second.renderer) it->second.renderer->Destroy();
+            it = g_pluginWindows.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    auto lightDword = [](const wchar_t* name, DWORD def) -> DWORD {
+        DWORD v = def, sz = sizeof(v);
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     name, RRF_RT_REG_DWORD, nullptr, &v, &sz);
+        return v;
+    };
+    DWORD light = lightDword(L"SystemUsesLightTheme", 0);
+    PluginStripRenderer::g_pluginLightTheme = (light != 0);
+
+    int leftL = 0, leftR = 0;
+    bool hasLeft = GetLeftSlot(anchor, &leftL, &leftR);
+    int rightL = anchor.taskbar.left + edge;
+    if (anchor.hasAppIcons) rightL = std::max(rightL, static_cast<int>(anchor.appIconsRight) + gap);
+    else if (anchor.hasApps) rightL = std::max(rightL, static_cast<int>(anchor.apps.right) + gap);
+    int rightR = anchor.hasTray ? static_cast<int>(anchor.tray.left) - gap : static_cast<int>(anchor.taskbar.right) - edge;
+    if (anchor.hasRightBound) {
+        int rb = static_cast<int>(anchor.rightBound) - gap;
+        if (rb < rightR) rightR = rb;
+    }
+
+    std::vector<PluginRect> occupied;
+    if (mainVisible && mainW > 0 && mainH > 0) {
+        occupied.push_back({mainX, mainY, mainX + mainW, mainY + mainH});
+    }
+    int leftCursor = hasLeft ? leftL : anchor.taskbar.left + edge;
+    int rightCursor = rightR;
+
+    for (const auto& d : list) {
+        auto& st = g_pluginWindows[d.id];
+        if (!st.renderer) st.renderer = std::make_unique<PluginStripRenderer>();
+        if (!st.hwnd || !IsWindow(st.hwnd)) {
+            DWORD exStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            HINSTANCE hInst = GetCurrentModuleHandle();
+            st.hwnd = CreateBandedWidgetWindow(exStyle, kPluginWndClass, WS_POPUP, hInst);
+            if (!st.hwnd) continue;
+        }
+        int pw = 0, ph = 0;
+        st.renderer->Measure(d, dpiScale, &pw, &ph);
+        if (pw <= 0 || ph <= 0) continue;
+        int y = anchor.taskbar.top + (static_cast<int>(anchor.taskbar.bottom - anchor.taskbar.top) - ph) / 2;
+        if (y < anchor.taskbar.top) y = anchor.taskbar.top;
+
+        auto makeRect = [&](int px) -> PluginRect { return {px, y, px + pw, y + ph}; };
+        auto overlapsAny = [&](int px) {
+            PluginRect r = makeRect(px);
+            for (const auto& o : occupied) if (RectOverlap(r, o)) return true;
+            return false;
+        };
+        int x = 0;
+        if (d.anchor == L"custom") {
+            x = anchor.taskbar.left + static_cast<int>(std::lround(d.x * dpiScale));
+        } else if (d.anchor == L"main-left") {
+            x = mainVisible ? mainX - gap - pw : leftCursor;
+        } else if (d.anchor == L"main-right") {
+            x = mainVisible ? mainX + mainW + gap : rightCursor - pw;
+        } else if (d.anchor == L"left") {
+            x = leftCursor;
+        } else { // right
+            x = rightCursor - pw;
+        }
+        bool leftward = (d.anchor == L"right" || d.anchor == L"main-left");
+        int guard = 0;
+        while (overlapsAny(x) && guard++ < 12) {
+            if (leftward) x -= (pw + gap);
+            else x += (pw + gap);
+        }
+        int minX = static_cast<int>(anchor.taskbar.left) + edge;
+        int maxX = static_cast<int>(anchor.taskbar.right) - edge - pw;
+        if (x < minX) x = minX;
+        if (maxX >= minX && x > maxX) x = maxX;
+        occupied.push_back(makeRect(x));
+        if (d.anchor == L"left") leftCursor = std::max(leftCursor, x + pw + gap);
+        if (d.anchor == L"right" || d.anchor == L"main-left") rightCursor = std::min(rightCursor, x - gap);
+        else rightCursor = std::max(rightCursor, x + pw + gap);
+
+        bool ok = st.renderer->Present(st.hwnd, d, dpiScale, x, y);
+        if (ok) {
+            if (!IsWindowVisible(st.hwnd)) ShowWindow(st.hwnd, SW_SHOWNOACTIVATE);
+            SetWindowPos(st.hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    (void)hInstOwner;
+}
+
 struct SharedSensorsV1 {
     volatile LONG seq;
     uint32_t magic;
@@ -2596,6 +3069,7 @@ void TickWidget(HWND hwnd) {
     HWND hTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
     if (!hTaskbar || !IsWindowVisible(hTaskbar) || IsFullScreenBlockingTaskbar(hTaskbar)) {
         HideIfVisible(hwnd);
+        HideAllPluginWindows();
         return;
     }
 
@@ -2628,6 +3102,7 @@ void TickWidget(HWND hwnd) {
     TaskbarAnchor anchor = QueryTaskbar(true);
     if (!anchor.valid) {
         HideIfVisible(hwnd);
+        HideAllPluginWindows();
         return;
     }
 
@@ -2748,6 +3223,7 @@ void TickWidget(HWND hwnd) {
                     anchor = QueryTaskbar(true);
                     if (!anchor.valid) {
                         HideIfVisible(hwnd);
+        HideAllPluginWindows();
                         return;
                     }
                     g_nextMarginAdjustTick = GetTickCount64() + 2200;
@@ -2762,6 +3238,7 @@ void TickWidget(HWND hwnd) {
             anchor = QueryTaskbar(true);
             if (!anchor.valid) {
                 HideIfVisible(hwnd);
+        HideAllPluginWindows();
                 return;
             }
         }
@@ -2899,6 +3376,7 @@ void TickWidget(HWND hwnd) {
     }
     if (!placed) {
         HideIfVisible(hwnd);
+        HideAllPluginWindows();
         return;
     }
 
@@ -2912,6 +3390,7 @@ void TickWidget(HWND hwnd) {
         // (Explorer can raise Shell_TrayWnd within the band).
         SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+    TickPlugins(anchor, x, y, pw, ph, ok);
 }
 
 LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2992,6 +3471,14 @@ DWORD WINAPI WidgetMessageLoop(LPVOID) {
     if (!RegisterClassW(&wc)) {
         V2Log(L"RegisterClassW failed, gle=%lu", GetLastError());
         return 0;
+    }
+    WNDCLASSW pwc{};
+    pwc.lpfnWndProc = PluginWndProc;
+    pwc.hInstance = wc.hInstance;
+    pwc.hbrBackground = nullptr;
+    pwc.lpszClassName = kPluginWndClass;
+    if (!RegisterClassW(&pwc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        V2Log(L"RegisterClassW(plugin) failed, gle=%lu", GetLastError());
     }
 
     bool quitRequested = false;
@@ -3077,9 +3564,12 @@ DWORD WINAPI WidgetMessageLoop(LPVOID) {
 
         if (g_hLocationHook) { UnhookWinEvent(g_hLocationHook); g_hLocationHook = nullptr; }
         if (g_hDestroyHook) { UnhookWinEvent(g_hDestroyHook); g_hDestroyHook = nullptr; }
+        DestroyAllPluginWindows();
         g_hCachedTaskbar = nullptr;
     }
 
+    DestroyAllPluginWindows();
+    UnregisterClassW(kPluginWndClass, wc.hInstance);
     UnregisterClassW(szClassName, wc.hInstance);
     delete g_sensors; g_sensors = nullptr;
     delete g_renderer; g_renderer = nullptr;

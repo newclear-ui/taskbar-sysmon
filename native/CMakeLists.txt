@@ -33,6 +33,11 @@ target_link_libraries(TaskbarSysMonV2Widget PRIVATE
 add_executable(TaskbarSysMonV2Agent WIN32 agent/TaskbarSysMonV2Agent.cpp agent/agent.rc)
 target_compile_definitions(TaskbarSysMonV2Agent PRIVATE ${COMMON_DEFS})
 target_compile_options(TaskbarSysMonV2Agent PRIVATE ${COMMON_OPTS})
-target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 gdi32 advapi32 dxgi)
+target_link_libraries(TaskbarSysMonV2Agent PRIVATE shell32 user32 gdi32 advapi32 dxgi winhttp bcrypt crypt32 comctl32)
+
+# Sample plugin executable (disk usage) demonstrating the plugin protocol.
+add_executable(TaskbarSysMonPluginSample WIN32 plugins/sample_plugin.cpp)
+target_compile_definitions(TaskbarSysMonPluginSample PRIVATE ${COMMON_DEFS})
+target_compile_options(TaskbarSysMonPluginSample PRIVATE ${COMMON_OPTS})
 target_link_options(TaskbarSysMonV2Agent PRIVATE
     "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'")

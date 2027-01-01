@@ -20,6 +20,7 @@ param(
     [ValidateRange(1, 6)][int]$MinVisible = 0,
     [ValidateRange(1, 10)][int]$RotateSeconds = 0,
     [ValidateSet(0, 1)][int]$ShiftTaskbarLeft = -1,
+    [ValidateSet(0, 1)][int]$AutoUpdate = -1,
     [ValidateSet('ko', 'en')][string]$Language
 )
 
@@ -50,10 +51,11 @@ if ($PSBoundParameters.ContainsKey('ItemOrder')) { Set-Str 'itemOrder' $ItemOrde
 if ($MinVisible -gt 0) { Set-Int 'minVisible' $MinVisible }
 if ($RotateSeconds -gt 0) { Set-Int 'rotateSeconds' $RotateSeconds }
 if ($ShiftTaskbarLeft -ge 0) { Set-Int 'shiftTaskbarLeft' $ShiftTaskbarLeft }
+if ($AutoUpdate -ge 0) { Set-Int 'autoUpdate' $AutoUpdate }
 if ($PSBoundParameters.ContainsKey('Language')) { Set-Str 'language' $Language }
 
 Get-ItemProperty -Path $key |
     Select-Object placement, lines, showTemp, showLoad, showClock, showPower, showFan, showMem,
                   fanPercent, memPercent, metricIcons, showGpu,
-                  gpuIndex, itemOrder, minVisible, rotateSeconds, shiftTaskbarLeft, language |
+                  gpuIndex, itemOrder, minVisible, rotateSeconds, shiftTaskbarLeft, autoUpdate, language |
     Format-List | Out-String

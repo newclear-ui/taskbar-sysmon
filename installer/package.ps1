@@ -26,6 +26,8 @@ $required = @(
     (Join-Path $nativeBuild 'TaskbarSysMonV2Agent.exe'),
     (Join-Path $nativeBuild 'TaskbarSysMonV2Bootstrap.dll'),
     (Join-Path $nativeBuild 'TaskbarSysMonV2Widget.dll'),
+    (Join-Path $nativeBuild 'TaskbarSysMonPluginSample.exe'),
+    (Join-Path $root 'native\plugins\disk.ini'),
     (Join-Path $serviceBuild 'TaskbarSysMonSvc.exe'),
     (Join-Path $root 'service\modules\AMDFamily17.bin'),
     (Join-Path $root 'service\modules\IntelMSR.bin'),
@@ -77,11 +79,14 @@ $stageRoot = Join-Path $dist "stage\TaskbarSysMon-Portable-$Version"
 $stageTools = Join-Path $stageRoot 'tools'
 $stageModules = Join-Path $stageRoot 'modules'
 $stageRedist = Join-Path $stageRoot 'redist'
-New-Item -ItemType Directory -Force -Path $stageRoot, $stageTools, $stageModules, $stageRedist | Out-Null
+$stagePlugins = Join-Path $stageRoot 'plugins'
+New-Item -ItemType Directory -Force -Path $stageRoot, $stageTools, $stageModules, $stageRedist, $stagePlugins | Out-Null
 
 Copy-Item (Join-Path $nativeBuild 'TaskbarSysMonV2Agent.exe') $stageRoot -Force
 Copy-Item (Join-Path $nativeBuild 'TaskbarSysMonV2Bootstrap.dll') $stageRoot -Force
 Copy-Item (Join-Path $nativeBuild 'TaskbarSysMonV2Widget.dll') $stageRoot -Force
+Copy-Item (Join-Path $nativeBuild 'TaskbarSysMonPluginSample.exe') $stagePlugins -Force
+Copy-Item (Join-Path $root 'native\plugins\disk.ini') $stagePlugins -Force
 Copy-Item (Join-Path $serviceBuild 'TaskbarSysMonSvc.exe') $stageRoot -Force
 Copy-Item (Join-Path $root 'service\modules\AMDFamily17.bin') $stageModules -Force
 Copy-Item (Join-Path $root 'service\modules\IntelMSR.bin') $stageModules -Force

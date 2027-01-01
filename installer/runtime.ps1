@@ -251,6 +251,7 @@ function Seed-Settings {
         minVisible = 2
         rotateSeconds = 2
         shiftTaskbarLeft = 1
+        autoUpdate = 0
     }
     foreach ($name in $strDefaults.Keys) {
         $has = $false

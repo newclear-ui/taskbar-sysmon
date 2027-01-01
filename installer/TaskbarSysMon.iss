@@ -66,6 +66,8 @@ Source: "..\native\build\Release\TaskbarSysMonV2Agent.exe"; DestDir: "{app}"; Fl
 Source: "..\native\build\Release\TaskbarSysMonV2Bootstrap.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\native\build\Release\TaskbarSysMonV2Widget.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\service\build\Release\TaskbarSysMonSvc.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "..\native\build\Release\TaskbarSysMonPluginSample.exe"; DestDir: "{app}\plugins"; Flags: ignoreversion
+Source: "..\native\plugins\disk.ini"; DestDir: "{app}\plugins"; Flags: ignoreversion
 Source: "..\service\modules\AMDFamily17.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\IntelMSR.bin"; DestDir: "{app}\modules"; Flags: ignoreversion
 Source: "..\service\modules\LpcIO.bin"; DestDir: "{app}\modules"; Flags: ignoreversion

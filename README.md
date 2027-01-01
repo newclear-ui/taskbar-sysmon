@@ -51,6 +51,9 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
   - 팬 속도를 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을 표시에서 자동으로 숨김
 - **저부하** — 1초 주기 갱신, 값 변경 시에만 다시 그림
 - **로그 보기** — 설정 창에서 로그 폴더를 열고 최근 로그 파일 선택. 파일당 256KB 제한, 사용자 경로 미기록, 포터블은 실행 폴더의 `logs`에 저장
+- **자동 업데이트** — 기본 꺼짐. 켜면 GitHub 최신 릴리스를 주기적으로 확인하고 설치본을 내려받아 SHA-256 검증 후 실행 (UAC 승인 필요). 포터블은 확인만 하고 수동 설치 안내. 설정 → `업데이트` 탭에서 on/off 및 `지금 확인` (`autoUpdate`, 기본 0)
+- **플러그인** — 외부 상주 프로세스 플러그인을 작업표시줄의 다른 위치(`left`, `right`, `main-left`, `main-right`, `custom`)에 배치. 기본 예제 `Disk` 플러그인 포함. 사용·작성법: [`docs/plugins.md`](docs/plugins.md)
+- **설정 섹션** — 설정 창을 `표시` / `플러그인` / `업데이트` 탭으로 분리
 
 ### 스크린샷
 
@@ -105,9 +108,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **트레이 아이콘 우클릭**: `설정...`, `소개...`, `위젯 다시 시작`, `종료`
 - **트레이 아이콘 왼쪽 더블클릭**: 설정 창
+- **설정 탭**: `표시`(배치, 줄 수, 표시 항목, 우선순위, GPU, 표시 옵션), `플러그인`(감지 목록, 폴더 열기, 새로고침, 사용 설명서), `업데이트`(현재 버전, 자동 업데이트, 지금 확인)
 - **설정 항목**: 배치, 줄 수, 표시 항목(메모리 포함), 우선순위, 최소 고정 열, 회전 간격, GPU 표시 on/off, GPU 선택(시스템 GPU 이름),
   팬 속도 % 표시, 메모리 사용량 % 표시,
-  언어 (한국어 / English), Windows 시작 시 자동 실행, 오른쪽 배치 시 시작·앱 목록 왼쪽 이동
+  언어 (한국어 / English), Windows 시작 시 자동 실행, 자동 업데이트, 오른쪽 배치 시 시작·앱 목록 왼쪽 이동
 - 설정은 `HKCU\Software\TaskbarSysMon`에 저장되며 1초 내 반영됩니다.
   명령줄로 변경하려면 `native\set-settings.ps1`을 사용합니다.
 
@@ -196,6 +200,9 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - The GPU row is hidden automatically when no supported GPU/metric is available
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
+- **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
+- **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes a `Disk` sample plugin. Guide and authoring reference: [`docs/plugins.md`](docs/plugins.md)
+- **Settings sections** — Settings is split into `Display` / `Plugins` / `Update` tabs
 
 ### Screenshots
 
@@ -250,8 +257,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\package.ps1
 
 - **Right-click tray icon**: `Settings...`, `About...`, `Restart widget`, `Exit`
 - **Double-click tray icon**: Settings window
+- **Settings tabs**: `Display` (placement, lines, visible items, priority, GPU, display options), `Plugins` (detected list, open folder, refresh, plugin guide), `Update` (current version, automatic updates, check now)
 - **Settings**: placement, lines, visible items, priority order, min fixed columns, rotation interval,
-  GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, shift Start/apps left on right placement
+  GPU visibility on/off, GPU selection, language (Korean / English), run at Windows startup, automatic updates, shift Start/apps left on right placement
 - Settings are stored in `HKCU\Software\TaskbarSysMon` and applied within about one second.
   Use `native\set-settings.ps1` to change them from the command line.
 
