@@ -1,6 +1,6 @@
 # Community plugins / 사용자 제작 플러그인
 
-Anyone can submit a Taskbar SysMon plugin. Accepted plugins are listed in the **Community plugins** table in [`docs/plugins.md`](../docs/plugins.md) and stored under `community-plugins/<plugin-id>/` (or added to `docs/plugins.md` as a linked example). You keep credit as the author.
+Anyone can submit a Taskbar SysMon plugin. Accepted plugins are listed in the **Community plugins** table in [`docs/plugin-gallery.md`](../docs/plugin-gallery.md) and stored under `community-plugins/<plugin-id>/`. You keep credit as the author.
 
 ## 한국어
 
@@ -9,7 +9,7 @@ Anyone can submit a Taskbar SysMon plugin. Accepted plugins are listed in the **
 1. **간단 제출 (GitHub Issue)**
    - [Plugin submission 이슈 열기](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml)
    - 양식을 채우고, 소스 코드와 `plugin.ini`를 담은 `.zip` 파일을 이슈에 끌어다 놓거나 공개 저장소·gist 링크를 남깁니다.
-   - 관리자가 확인 후 `community-plugins/<plugin-id>/` 또는 `docs/plugins.md` 예제 목록에 반영합니다.
+   - 관리자가 확인 후 `community-plugins/<plugin-id>/`와 [`docs/plugin-gallery.md`](../docs/plugin-gallery.md) 커뮤니티 목록에 반영합니다.
 2. **Pull Request 직접 제출**
    - 저장소를 fork합니다.
    - `community-plugins/<plugin-id>/` 폴더를 만들고 아래 파일을 넣습니다.
@@ -17,7 +17,7 @@ Anyone can submit a Taskbar SysMon plugin. Accepted plugins are listed in the **
      - 소스 코드 (예: `plugin.ps1`, `plugin.cpp`, `plugin.py` 등)
      - `README.md` (한국어/English: 기능, 필요한 앱·기기, 설치/복사 방법, 알려진 제한)
      - (선택) 스크린샷 `preview.png`
-   - `docs/plugins.md`의 **Community plugins** 표에 한 줄을 추가합니다.
+   - [`docs/plugin-gallery.md`](../docs/plugin-gallery.md)의 **커뮤니티 플러그인 / Community plugins** 표에 한 줄을 추가합니다.
    - Pull Request를 엽니다.
 
 ### 제출 전 체크리스트
@@ -67,7 +67,7 @@ order=120
 1. **Easy way (GitHub issue)**
    - [Open a Plugin submission issue](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml)
    - Fill in the form and drag a `.zip` containing the source and `plugin.ini` into the issue, or link to a public repository / gist.
-   - A maintainer reviews it and adds it to `community-plugins/<plugin-id>/` or the Community plugins table in `docs/plugins.md`.
+   - A maintainer reviews it and adds it to `community-plugins/<plugin-id>/` and the Community plugins table in [`docs/plugin-gallery.md`](../docs/plugin-gallery.md).
 2. **Pull request**
    - Fork this repository.
    - Create `community-plugins/<plugin-id>/` with:
@@ -75,7 +75,7 @@ order=120
      - source code (e.g. `plugin.ps1`, `plugin.cpp`, `plugin.py`, ...)
      - `README.md` (Korean/English: what it does, required apps/devices, how to install/copy, known limits)
      - optional `preview.png`
-   - Add one row to the **Community plugins** table in `docs/plugins.md`.
+   - Add one row to the **Community plugins** table in [`docs/plugin-gallery.md`](../docs/plugin-gallery.md).
    - Open the pull request.
 
 ### Checklist before submitting

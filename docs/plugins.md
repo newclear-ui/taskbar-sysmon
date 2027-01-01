@@ -4,6 +4,8 @@ Taskbar SysMon plugins are persistent external processes that publish small stat
 
 한국어 설명이 먼저 나오고, English guide follows below.
 
+> **전체 플러그인 목록(스크린샷 포함): [Plugin Gallery / 플러그인 목록](plugin-gallery.md)**
+
 ## Examples / 예제
 
 | Example | Files | Summary |
@@ -19,13 +21,11 @@ Taskbar SysMon plugins are persistent external processes that publish small stat
 Anyone can submit a plugin they made. Two ways:
 
 - **Easy**: [Open a Plugin submission issue](https://github.com/newclear-ui/taskbar-sysmon/issues/new?template=plugin-submission.yml) and attach a `.zip` with the source + `plugin.ini` (or link to a public repo/gist).
-- **Pull request**: fork the repo, add `community-plugins/<plugin-id>/` with `plugin.ini`, source and `README.md`, add a row below, and open a PR. Details and checklist: [`community-plugins/README.md`](../community-plugins/README.md).
+- **Pull request**: fork the repo, add `community-plugins/<plugin-id>/` with `plugin.ini`, source and `README.md`, add a row to the Community table in [`docs/plugin-gallery.md`](plugin-gallery.md), and open a PR. Details and checklist: [`community-plugins/README.md`](../community-plugins/README.md).
 
 누구나 만든 플러그인을 제출할 수 있습니다. 위 Issue 양식에 소스와 `plugin.ini`를 압축해 첨부하거나, `community-plugins/<plugin-id>/` 폴더를 추가하는 Pull Request를 보내면 됩니다. 자세한 내용과 체크리스트는 [`community-plugins/README.md`](../community-plugins/README.md)를 참고하세요.
 
-| Plugin | Author | Devices / purpose | Link |
-|---|---|---|---|
-| _(none yet — be the first!)_ | | | |
+공식·커뮤니티 플러그인 전체 목록과 스크린샷은 **[Plugin Gallery / 플러그인 목록](plugin-gallery.md)**에서 볼 수 있습니다.
 
 ---
 

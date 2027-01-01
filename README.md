@@ -58,7 +58,7 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
 
 ### 플러그인
 
-작업표시줄에 외부 플러그인을 추가하고 이름·크기·위치를 설정할 수 있습니다. 자세한 사용법과 프로토콜은 아래 링크에서 확인하세요.
+작업표시줄에 외부 플러그인을 추가하고 이름·크기·위치를 설정할 수 있습니다. 전체 플러그인을 스크린샷과 함께 한눈에 보려면 **[플러그인 갤러리](docs/plugin-gallery.md)**를 확인하세요.
 
 | 링크 | 설명 |
 |---|---|
@@ -222,7 +222,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 ### Plugins
 
-External plugins can add any status to the taskbar; name, compact size and position are configurable in Settings. See the links below for details.
+External plugins can add any status to the taskbar; name, compact size and position are configurable in Settings. Browse all official and community plugins with screenshots in the **[Plugin Gallery](docs/plugin-gallery.md)**.
 
 | Link | Description |
 |---|---|

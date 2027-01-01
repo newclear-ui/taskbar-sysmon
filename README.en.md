@@ -56,7 +56,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
 
 ## Plugins
 
-External plugins can add any status to the taskbar; name, compact size and position are configurable in Settings. See the links below for details.
+External plugins can add any status to the taskbar; name, compact size and position are configurable in Settings. Browse all official and community plugins with screenshots in the **[Plugin Gallery](docs/plugin-gallery.md)**.
 
 | Link | Description |
 |---|---|
