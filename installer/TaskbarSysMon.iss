@@ -1,6 +1,6 @@
 ; Taskbar SysMon installer script (Inno Setup 6+)
-#define AppVer "0.1.7"
-#define AppVerNumeric "0.1.7.0"
+#define AppVer "0.1.8"
+#define AppVerNumeric "0.1.8.0"
 #define AppName "Taskbar SysMon"
 #define AppPublisher "newclear-ui"
 #define AppURL "https://github.com/newclear-ui/taskbar-sysmon"
