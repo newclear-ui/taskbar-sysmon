@@ -20,6 +20,7 @@
 #include <objidl.h>
 #include <oleauto.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 #include <gdiplus.h>
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -2409,15 +2410,62 @@ bool GetLeftSlot(const TaskbarAnchor& a, int* leftX, int* rightLimit) {
     return true;
 }
 
-// Explorer's own signal that a full-screen app/game covers the taskbar's monitor.
+// Detect full-screen apps (games, videos, PotPlayer fullscreen, etc.) so the
+// taskbar overlay is hidden while they cover the taskbar's monitor.
 bool IsFullScreenBlockingTaskbar(HWND hTaskbar) {
+    // Shell notification state covers full-screen / presentation / D3D modes
+    // even when the player uses a borderless full-size window.
+    QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
+    if (SUCCEEDED(SHQueryUserNotificationState(&quns))) {
+        if (quns == QUNS_BUSY || quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE) {
+            return true;
+        }
+    }
+
     HWND fg = GetForegroundWindow();
-    if (!fg || fg == GetShellWindow()) return false;
-    HMONITOR mon = MonitorFromWindow(hTaskbar, MONITOR_DEFAULTTONEAREST);
+    if (!fg) return false;
+    HWND root = GetAncestor(fg, GA_ROOT);
+    if (!root) root = fg;
+    if (root == GetShellWindow() || root == hTaskbar) return false;
+    wchar_t cls[64] = {};
+    if (GetClassNameW(root, cls, 64)) {
+        if (_wcsicmp(cls, L"Shell_TrayWnd") == 0 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+            _wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0) {
+            return false;
+        }
+    }
+
+    HMONITOR monTaskbar = MonitorFromWindow(hTaskbar, MONITOR_DEFAULTTONEAREST);
+    HMONITOR monFg = MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST);
+    if (!monTaskbar || monFg != monTaskbar) return false;
     MONITORINFO mi{sizeof(mi)};
-    RECT fgRect{};
-    if (!GetMonitorInfo(mon, &mi) || !GetWindowRect(fg, &fgRect)) return false;
-    return EqualRect(&fgRect, &mi.rcMonitor) != FALSE;
+    if (!GetMonitorInfo(monTaskbar, &mi)) return false;
+    RECT wr{};
+    if (!GetWindowRect(root, &wr)) return false;
+    RECT bounds = wr;
+    RECT dwm{};
+    if (SUCCEEDED(DwmGetWindowAttribute(root, DWMWA_EXTENDED_FRAME_BOUNDS, &dwm, sizeof(dwm)))) {
+        bounds = dwm;
+    }
+
+    const RECT& m = mi.rcMonitor;
+    // A real full-screen window covers the monitor. Tolerate a few pixels for
+    // DWM borders/title bars used by borderless full-screen players.
+    const LONG tol = 8;
+    bool coversMonitor = bounds.left <= m.left + tol && bounds.top <= m.top + tol &&
+                         bounds.right >= m.right - tol && bounds.bottom >= m.bottom - tol;
+    if (coversMonitor) return true;
+
+    // Some players use a slightly smaller borderless frame that still covers
+    // the taskbar strip; treat that as full-screen too (a maximized window
+    // stops above the taskbar, so it does not match).
+    RECT tb{};
+    if (GetWindowRect(hTaskbar, &tb)) {
+        bool coversTaskbar = bounds.left <= m.left + tol && bounds.right >= m.right - tol &&
+                             bounds.top <= tb.top + tol && bounds.bottom >= tb.bottom - tol;
+        if (coversTaskbar) return true;
+    }
+    return false;
 }
 
 // ============================================================================

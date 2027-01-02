@@ -26,7 +26,7 @@ if(_cppwinrt_dirs)
     target_include_directories(TaskbarSysMonV2Widget PRIVATE "${_cppwinrt_dir}")
 endif()
 target_link_libraries(TaskbarSysMonV2Widget PRIVATE
-    gdiplus pdh ole32 oleaut32 oleacc uiautomationcore dxgi user32 gdi32 shell32 advapi32
+    gdiplus pdh ole32 oleaut32 oleacc uiautomationcore dxgi user32 gdi32 shell32 advapi32 dwmapi
     windowsapp runtimeobject dbghelp urlmon)
 
 # Per-user supervisor + tray icon / Settings / About UI.

@@ -50,6 +50,7 @@ Windows 11/10 작업표시줄 안에 CPU·GPU 상태를 표시하는 경량 시�
   - 지원 GPU가 없거나 값이 없으면 GPU 행을 자동으로 숨김
   - 팬 속도를 읽을 수 없는 PC(노트북 EC 등)에서는 팬 항목을 표시에서 자동으로 숨김
 - **저부하** — 1초 주기 갱신, 값 변경 시에만 다시 그림
+- **전체 화면 앱 자동 숨김** — 게임·영상 플레이어(팟플레이어 등)가 작업표시줄 모니터를 전체 화면으로 덮으면 오버레이와 플러그인을 자동으로 숨기고, 일반 화면으로 돌아오면 다시 표시합니다.
 - **로그 보기** — 설정 창에서 로그 폴더를 열고 최근 로그 파일 선택. 파일당 256KB 제한, 사용자 경로 미기록, 포터블은 실행 폴더의 `logs`에 저장
 - **피드백** — 트레이 우클릭 → `로그 보내기...`: 설명을 입력하면 로그 파일을 만들고, `이메일로 보내기`(newclear@gmail.com) 또는 설명·환경이 미리 채워진 `GitHub로 보내기` 이슈 페이지를 엽니다. 사용자 이메일 입력은 필요 없으며(GitHub 계정 사용), 로그 파일은 로컬에만 생성되어 보내기 전에 직접 첨부합니다.
 - **자동 업데이트** — 기본 꺼짐. 켜면 GitHub 최신 릴리스를 주기적으로 확인하고 설치본을 내려받아 SHA-256 검증 후 실행 (UAC 승인 필요). 포터블은 확인만 하고 수동 설치 안내. 설정 → `업데이트` 탭에서 on/off 및 `지금 확인` (`autoUpdate`, 기본 0)
@@ -215,6 +216,7 @@ Available from [GitHub Releases](https://github.com/newclear-ui/taskbar-sysmon/r
   - The GPU row is hidden automatically when no supported GPU/metric is available
   - If fan speed cannot be read on this PC (e.g. laptop EC), the fan item is hidden automatically
 - **Low overhead** — updates every second, redraws only when values change
+- **Auto-hide in fullscreen** — hides the overlay and plugins when a game or video player (e.g. PotPlayer) covers the taskbar's monitor in fullscreen, and restores them when leaving fullscreen.
 - **Feedback** — tray right-click → `Send log...`: enter an optional description; the app creates a local log report, then opens either an email to newclear@gmail.com (`Send via email`) or a GitHub issue page prefilled with your description and environment (`Send via GitHub`). No email address entry is required (GitHub uses your account), and the log file stays local until you attach it.
 - **Automatic updates** — off by default. When enabled, periodically checks the latest GitHub release, downloads the installer, verifies SHA-256 and runs it (UAC approval required); portable builds only check and show a manual install hint. Toggle and `Check now` live in Settings → `Update` (`autoUpdate`, default 0)
 - **Plugins** — external persistent-process plugins can be placed anywhere on the taskbar (`left`, `right`, `main-left`, `main-right`, `custom`). Includes `Disk`, wireless mouse battery, Disk I/O and Network I/O example plugins. Per-plugin taskbar name, compact size, 2-row layout, position (`anchor`/`x`) and visible items (select disks / network adapters) can be edited in Settings → `Plugins`. Guide, authoring reference and community plugin submissions: [`docs/plugins.md`](docs/plugins.md)
